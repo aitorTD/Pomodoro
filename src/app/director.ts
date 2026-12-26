@@ -23,6 +23,8 @@ export const routeIndex = signal(Math.min(Math.max(load('route', 0), 0), LAST));
 export const ready = signal(false);
 /** Sin WebGL la app sigue funcionando como temporizador, sobre un cielo liso. */
 export const flat = signal(false);
+/** Es de noche en la ruta: la interfaz se oscurece con ella. */
+export const dark = signal(false);
 
 let engine: Engine | null = null;
 let busy = false;
@@ -165,22 +167,18 @@ export function setInsets(insets: Partial<Insets>): void {
 let pendingInsets: Partial<Insets> = {};
 
 /* ------------------------------------------------------------------ */
-/* Transición en iris, como el final de un dibujo animado               */
+/* Transición: la cámara se mete en la niebla y sale al otro lado       */
 /* ------------------------------------------------------------------ */
 
 let shut: Animation | null = null;
 
-async function iris(open: boolean): Promise<void> {
+async function veil(open: boolean): Promise<void> {
   const stage = document.getElementById('escenario')!;
-  const wide = 'circle(110% at 50% 42%)';
-  const closed = 'circle(0% at 50% 42%)';
-  const animation = calm.matches
-    ? stage.animate(open ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' })
-    : stage.animate(open ? [{ clipPath: closed }, { clipPath: wide }] : [{ clipPath: wide }, { clipPath: closed }], {
-        duration: open ? 720 : 560,
-        easing: open ? 'cubic-bezier(.5,0,.2,1)' : 'cubic-bezier(.6,0,.6,1)',
-        fill: 'forwards',
-      });
+  const animation = stage.animate([{ opacity: open ? 0 : 1 }, { opacity: open ? 1 : 0 }], {
+    duration: calm.matches ? 200 : open ? 900 : 480,
+    easing: open ? 'ease-out' : 'ease-in',
+    fill: 'forwards',
+  });
   shut?.cancel();
   shut = animation;
   await animation.finished.catch(() => undefined);
@@ -228,14 +226,14 @@ export async function startHike(): Promise<void> {
     };
     requestAnimationFrame(dive);
   }
-  await iris(false);
+  await veil(false);
   begin(route.id);
   hiking.value = true;
   await enter(route);
   go();
   playAmbience(route.id);
   void keepAwake(true);
-  await iris(true);
+  await veil(true);
   busy = false;
 }
 
@@ -245,13 +243,13 @@ export async function leaveHike(): Promise<void> {
   sheet.value = null;
   silence();
   void keepAwake(false);
-  await iris(false);
+  await veil(false);
   clear();
   hiking.value = false;
   engine?.leaveTrail();
   await frames(3);
   theme();
-  await iris(true);
+  await veil(true);
   busy = false;
 }
 
@@ -302,10 +300,13 @@ const events: HikeEvents = {
   },
 };
 
-/** El color de la barra de estado acompaña al cielo. */
+/** La barra de estado acompaña al cielo, y el panel a la hora del día. */
 function theme(): void {
+  const sky = engine?.skyColor ?? '#8fbccb';
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(sky.slice(i, i + 2), 16)) as [number, number, number];
+  dark.value = hiking.value && !flat.value && r * 0.3 + g * 0.59 + b * 0.11 < 104;
   const meta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]');
-  if (meta) meta.content = !hiking.value && tab.value !== 'rutas' ? '#ffffff' : (engine?.skyColor ?? '#46b8f2');
+  if (meta) meta.content = !hiking.value && tab.value !== 'rutas' ? '#eef2ef' : sky;
 }
 
 /* ------------------------------------------------------------------ */
@@ -321,7 +322,7 @@ export async function boot(canvas: HTMLCanvasElement): Promise<void> {
 
   // El rótulo de salida se pinta en un lienzo y necesita la letra ya cargada.
   const fonts = Promise.race([
-    Promise.all([document.fonts.load('800 40px "Grandstander Variable"'), document.fonts.load('500 16px "Rubik Variable"')]),
+    document.fonts.load('700 40px "National Park Variable"', 'ñ'),
     new Promise((resolve) => setTimeout(resolve, 2500)),
   ]).catch(() => undefined);
 

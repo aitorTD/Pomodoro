@@ -35,34 +35,24 @@ export function Profile({ route, walked, resting = null }: Props) {
     <div class={`perfil ${walked === undefined ? 'previo' : 'vivo'}`} data-marca={route.blaze}>
       <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
         <path class="ladera" d={area} />
+        <path class="linea" d={line} vector-effect="non-scaling-stroke" />
         {walked !== undefined && (
           <>
             <clipPath id={id}>
-              <rect x="0" y="0" height="100" width="1000" style={{ transform: `scaleX(${walked})`, transition: 'transform 1s linear' }} />
+              <rect x="0" y="-10" height="120" width="1000" style={{ transform: `scaleX(${walked})`, transition: 'transform 1s linear' }} />
             </clipPath>
-            <path class="andado" d={area} clip-path={`url(#${id})`} />
+            <path class="linea hecha" d={line} vector-effect="non-scaling-stroke" clip-path={`url(#${id})`} />
           </>
         )}
-        <path class="linea" d={line} vector-effect="non-scaling-stroke" />
       </svg>
       {route.stops.map((stop, i) => {
         const t = (i + 1) / n;
-        const state = walked !== undefined && walked >= t - 1e-6 ? (resting === i ? 'aqui' : 'pasada') : '';
+        const state = walked !== undefined && walked >= t - 1e-6 ? (resting === i ? 'aqui' : '') : '';
         return (
-          <span key={stop.name} class={`banderin ${i === n - 1 ? 'meta' : ''} ${state}`} style={{ left: `${t * 100}%`, bottom: `${height(t) * 100}%` }} title={stop.name} />
+          <span key={stop.name} class={`baliza ${i === n - 1 ? 'meta' : ''} ${state}`} style={{ left: `${t * 100}%`, bottom: `${height(t) * 100}%` }} title={stop.name} />
         );
       })}
-      {walked !== undefined && (
-        <span class="caminante" style={{ left: `${walked * 100}%`, bottom: `${height(walked) * 100}%` }}>
-          <svg viewBox="0 0 40 44" aria-hidden="true">
-            <circle cx="20" cy="26" r="14" fill="#ffc9a0" stroke="#22304f" stroke-width="3" />
-            <path d="M5 22a15 15 0 0 1 30 0Z" fill="#ffc629" stroke="#22304f" stroke-width="3" stroke-linejoin="round" />
-            <rect x="3" y="19" width="34" height="7" rx="3.500" fill="#fff" stroke="#22304f" stroke-width="3" />
-            <circle cx="20" cy="6" r="4" fill="#fff" stroke="#22304f" stroke-width="3" />
-            <path d="M15 31v2M25 31v2" stroke="#22304f" stroke-width="3.500" stroke-linecap="round" />
-          </svg>
-        </span>
-      )}
+      {walked !== undefined && <span class="caminante" style={{ left: `${walked * 100}%`, bottom: `${height(walked) * 100}%` }} />}
     </div>
   );
 }

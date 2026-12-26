@@ -6,7 +6,7 @@ import type { Biome } from './biomes.ts';
 import { landmark } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
 import { lerp, noise, smooth } from './math.ts';
-import { BEND_PARS, ramp, world } from './toon.ts';
+import { BEND_PARS, PRINT_PARS, ramp, world } from './toon.ts';
 
 export interface Halt {
   s: number;
@@ -202,8 +202,6 @@ export class GroundChunk {
     }
 
     const ground = tone(biome.ground, progress, a1);
-    const path = b1.set(biome.path);
-    const edge = c1.set(biome.edge);
     const strataFrom = biome.sea ? 0 : null;
     for (let r = 0; r < ROWS; r++) {
       const s = start + r * STEP;
@@ -227,15 +225,12 @@ export class GroundChunk {
         const len = 1 / Math.hypot(nx, 1, nz);
         this.normal.setXYZ(k, nx * len, len, nz * len);
 
-        const kind = inPath ? c - N : -1;
-        const paint = kind >= 3 && kind <= 5 ? path : kind === 1 || kind === 2 || kind === 6 || kind === 7 ? edge : ground;
-        const vary = paint === ground ? 1 + noise(s / 21, u / 21) * 0.05 : 1;
-        this.color.setXYZ(k, paint.r * vary, paint.g * vary, paint.b * vary);
+        this.color.setXYZ(k, ground.r, ground.g, ground.b);
         this.info.setXYZW(
           k,
           u,
           (((start % PATTERN) + PATTERN) % PATTERN) + (s - start),
-          paint === ground ? 1 : paint === path ? 0 : 0.5,
+          0,
           strataFrom === null ? y - levels[r + 1]! : y,
         );
       }
@@ -252,8 +247,6 @@ export class GroundChunk {
 }
 
 const a1 = new THREE.Color();
-const b1 = new THREE.Color();
-const c1 = new THREE.Color();
 const t1 = new THREE.Color();
 
 export const tone = ([from, to]: [string, string], t: number, out: THREE.Color) =>
@@ -279,6 +272,7 @@ export function groundMaterial(biome: Biome) {
     uRock: { value: new THREE.Color(biome.rock) },
     uRock2: { value: new THREE.Color(biome.rock2) },
     uEdge: { value: new THREE.Color(biome.edge) },
+    uPath: { value: new THREE.Color(biome.path) },
     uStrata: { value: biome.strata ? 1 : 0 },
     uSea: { value: biome.sea ? biome.sea.level : -1e5 },
   };
@@ -298,7 +292,7 @@ export function groundMaterial(biome: Biome) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge; uniform float uStrata, uSea, uTime;
+        `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge, uPath; uniform float uStrata, uSea, uTime;\n${PRINT_PARS}
         varying vec4 vInfo; varying float vUp;\n${NOISE}`,
       )
       .replace(
@@ -307,30 +301,37 @@ export function groundMaterial(biome: Biome) {
         #include <color_fragment>
         {
           vec2 q = vInfo.xy;
-          float wide = vnoise(q * 0.2);
-          float fine = vnoise(q * 0.6);
-          float n = wide * 0.62 + fine * 0.38;
-          float wild = step(0.75, vInfo.z);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uPatch, step(0.54, n) * wild);
-          // Piedrecillas en el camino.
-          float grit = step(0.83, vnoise(q * 5.0)) * step(vInfo.z, 0.25);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uEdge, grit * 0.4);
-          float layers = step(0.5, fract(vInfo.w * 0.36 + wide * 0.5));
-          float slabs = step(0.56, vnoise(q * vec2(0.9, 0.4) + vec2(vInfo.w * 0.6, 0.0)));
-          vec3 rock = mix(uRock, uRock2, mix(slabs, layers, uStrata));
-          diffuseColor.rgb = mix(diffuseColor.rgb, rock, step(vUp + (fine - 0.5) * 0.22, 0.77) * wild);
+          float broad = vnoise(q * 0.055);
+          float wide = vnoise(q * 0.21);
+          float fine = vnoise(q * 0.85);
+          float dab = vnoise(q * vec2(3.1, 2.3));
+          // Aguadas anchas que se funden; el pincel solo se nota en los bordes.
+          float n = broad * 0.5 + wide * 0.32 + fine * 0.18;
+          diffuseColor.rgb = mix(diffuseColor.rgb, uPatch, smoothstep(0.47, 0.54, n + (dab - 0.5) * 0.16) * 0.7);
+          diffuseColor.rgb *= 0.95 + 0.1 * dab;
+          // La roca aparece donde la ladera se empina.
+          float layers = smoothstep(0.35, 0.65, abs(fract(vInfo.w * 0.33 + wide * 0.45) - 0.5) * 2.0);
+          float slabs = smoothstep(0.42, 0.62, vnoise(q * vec2(0.7, 0.32) + vec2(vInfo.w * 0.5, 0.0)));
+          vec3 rock = mix(uRock, uRock2, mix(slabs, layers, uStrata)) * (0.92 + 0.14 * dab);
+          diffuseColor.rgb = mix(diffuseColor.rgb, rock, smoothstep(0.83, 0.74, vUp + (fine - 0.5) * 0.2 + (dab - 0.5) * 0.08));
+          // El camino: tierra pisada, con la orilla comida por la hierba.
+          float away = abs(q.x + (wide - 0.5) * 0.5) + (fine - 0.5) * 0.42 + (dab - 0.5) * 0.3;
+          vec3 dirt = mix(uPath, uEdge, smoothstep(0.55, 0.95, away) * 0.45 + step(0.8, vnoise(q * 5.5)) * 0.22 + (wide - 0.5) * 0.3);
+          diffuseColor.rgb = mix(dirt, diffuseColor.rgb, smoothstep(0.98, 1.16, away));
           float shore = vInfo.w - uSea;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), step(shore, 0.45 + 0.35 * sin(uTime * 1.1 + wide * 11.0)) * step(-900.0, uSea));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), smoothstep(0.5, 0.3, shore - 0.3 * sin(uTime * 0.8 + wide * 11.0)) * step(-900.0, uSea) * 0.9);
         }`,
-      );
+      )
+      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = printed(gl_FragColor.rgb);\n#include <fog_fragment>');
   };
   material.customProgramCacheKey = () => 'ground';
   return { material, uniforms };
 }
 
 /** Agua de dibujo: un color, otro más claro y destellos que se deslizan. */
-export function waterMaterial(color: string, light: string, fog: THREE.Fog, offset: { value: THREE.Vector2 }): THREE.ShaderMaterial {
+export function waterMaterial(color: string, light: string, fog: THREE.Fog, offset: { value: THREE.Vector2 }, reach = 0): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    transparent: reach > 0,
     uniforms: {
       ...world,
       uColor: { value: new THREE.Color(color) },
@@ -340,33 +341,37 @@ export function waterMaterial(color: string, light: string, fog: THREE.Fog, offs
       uFar: { value: fog.far },
       uOffset: offset,
       uSunlit: { value: 1 },
+      uReach: { value: reach },
     },
     vertexShader: /* glsl */ `
       ${BEND_PARS}
-      uniform vec2 uOffset; varying vec2 vP; varying float vDepth;
+      uniform vec2 uOffset; varying vec2 vP, vLocal; varying float vDepth;
       void main() {
         vec4 p = modelMatrix * vec4(position, 1.0);
         vP = p.xz + uOffset;
+        vLocal = position.xz;
         p.y += sin(uTime * 1.1 + p.x * 0.25) * 0.05;
         vec4 mv = viewMatrix * bendWorld(p);
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uNear, uFar, uSunlit; uniform vec3 uColor, uLight, uFog;
-      varying vec2 vP; varying float vDepth;
+      uniform float uTime, uNear, uFar, uSunlit, uReach; uniform vec3 uColor, uLight, uFog;
+      varying vec2 vP, vLocal; varying float vDepth;
       ${NOISE}
       void main() {
         vec2 p = vP;
-        float a = vnoise(p * 0.2 + vec2(uTime * 0.12, uTime * 0.05));
-        float b = vnoise(p * vec2(0.45, 1.2) + vec2(-uTime * 0.25, uTime * 0.12));
-        float c = vnoise(p * vec2(0.8, 2.4) + vec2(uTime * 0.4, a * 3.0));
-        vec3 col = mix(uColor, mix(uColor, uLight, 0.45), step(0.52, a));
-        col = mix(col, uLight, step(0.7, b * 0.6 + a * 0.4) * 0.8);
-        col = mix(col, vec3(1.0), step(0.93, c * 0.75 + b * 0.25));
+        float a = vnoise(p * vec2(0.06, 0.16) + vec2(uTime * 0.03, uTime * 0.02));
+        float b = vnoise(p * vec2(0.28, 1.1) + vec2(-uTime * 0.12, uTime * 0.06));
+        float c = vnoise(p * vec2(0.5, 2.6) + vec2(uTime * 0.2, a * 3.0));
+        vec3 col = mix(uColor, uLight, smoothstep(0.3, 0.8, a) * 0.35 + smoothstep(8.0, 90.0, vDepth) * 0.3);
+        col = mix(col, uLight, smoothstep(0.62, 0.74, b * 0.65 + a * 0.35) * 0.5);
+        col = mix(col, vec3(1.0, 0.98, 0.93), smoothstep(0.84, 0.9, c * 0.7 + b * 0.3) * 0.8);
         col *= uSunlit;
         col = mix(col, uFog, smoothstep(uNear, uFar * 1.3, vDepth) * 0.6);
-        gl_FragColor = vec4(col, 1.0);
+        // En el menú el agua se deshace en la niebla.
+        float edge = uReach > 0.0 ? 1.0 - smoothstep(0.62, 0.98, length(vLocal) / uReach + (a - 0.5) * 0.3) : 1.0;
+        gl_FragColor = vec4(col, edge);
         #include <colorspace_fragment>
       }`,
   });

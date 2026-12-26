@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CELLS } from './leaves.ts';
+import type { LeafKind } from './leaves.ts';
 import { noise } from './math.ts';
 
 export type Vec3 = readonly [number, number, number];
@@ -19,6 +21,16 @@ export interface Placement {
   rough?: number;
 }
 
+export interface Puff {
+  at: Vec3;
+  /** Hacia dónde mira la copa en ese punto: decide si le da el sol. */
+  normal: Vec3;
+  size: number;
+  turn?: number;
+  color: THREE.ColorRepresentation;
+  kind?: LeafKind;
+}
+
 const matrix = new THREE.Matrix4();
 const quaternion = new THREE.Quaternion();
 const euler = new THREE.Euler();
@@ -31,6 +43,13 @@ const colorTop = new THREE.Color();
  */
 export class Sculpt {
   private readonly parts: THREE.BufferGeometry[] = [];
+  private readonly puffs: Puff[] = [];
+
+  /** Una mata de hojas: un cuadro que mira a la cámara, con la luz de la copa entera. */
+  leaf(puff: Puff): this {
+    this.puffs.push(puff);
+    return this;
+  }
 
   add(source: THREE.BufferGeometry, paint: THREE.ColorRepresentation, place: Placement = {}): this {
     let geo = source.index ? source.toNonIndexed() : source.clone();
@@ -123,7 +142,42 @@ export class Sculpt {
     return this;
   }
 
+  private addPuffs(): void {
+    // Las piezas sólidas usan la casilla blanca del atlas y no se despliegan.
+    for (const part of this.parts) {
+      const n = part.attributes.position!.count;
+      part.setAttribute('puff', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      const uv = new Float32Array(n * 2);
+      for (let i = 0; i < n; i++) uv.set([CELLS.solid[0] + 0.25, CELLS.solid[1] + 0.25], i * 2);
+      part.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    const n = this.puffs.length * 6;
+    const data = { position: new Float32Array(n * 3), normal: new Float32Array(n * 3), color: new Float32Array(n * 3), puff: new Float32Array(n * 2), uv: new Float32Array(n * 2) };
+    const v = new THREE.Vector3();
+    this.puffs.forEach(({ at, normal, size, turn = 0, color: tint, kind = 'broad' }, i) => {
+      v.set(...normal).normalize();
+      color.set(tint);
+      const [cu, cv] = CELLS[kind];
+      const cos = Math.cos(turn);
+      const sin = Math.sin(turn);
+      [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].forEach(([x, y], j) => {
+        const k = i * 6 + j;
+        data.position.set(at, k * 3);
+        data.normal.set([v.x, v.y, v.z], k * 3);
+        color.toArray(data.color, k * 3);
+        data.puff.set([(x! * cos - y! * sin) * size, (x! * sin + y! * cos) * size], k * 2);
+        data.uv.set([cu + 0.25 + x! * 0.242, cv + 0.25 - y! * 0.242], k * 2);
+      });
+    });
+    const geo = new THREE.BufferGeometry();
+    for (const [name, width] of [['position', 3], ['normal', 3], ['color', 3], ['puff', 2], ['uv', 2]] as const) {
+      geo.setAttribute(name, new THREE.BufferAttribute(data[name], width));
+    }
+    this.parts.push(geo);
+  }
+
   build(): THREE.BufferGeometry {
+    if (this.puffs.length) this.addPuffs();
     const merged = mergeGeometries(this.parts);
     this.parts.forEach((p) => p.dispose());
     const indexed = mergeVertices(merged, 1e-4);
@@ -149,20 +203,4 @@ function roughen(geo: THREE.BufferGeometry, amount: number): THREE.BufferGeometr
     );
   }
   return geo;
-}
-
-const hulls = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
-
-/** Casco con normales continuas: se dibuja del revés y engordado para hacer el contorno. */
-export function hullOf(geo: THREE.BufferGeometry): THREE.BufferGeometry {
-  const hit = hulls.get(geo);
-  if (hit) return hit;
-  const bare = new THREE.BufferGeometry();
-  bare.setAttribute('position', geo.attributes.position!.clone());
-  if (geo.index) bare.setIndex(geo.index.clone());
-  const hull = mergeVertices(bare, 2e-3);
-  hull.computeVertexNormals();
-  hull.computeBoundingSphere();
-  hulls.set(geo, hull);
-  return hull;
 }

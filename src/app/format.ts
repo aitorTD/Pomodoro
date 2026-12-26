@@ -15,8 +15,9 @@ export function duration(ms: number): string {
   const total = Math.round(ms / 60_000);
   const h = Math.floor(total / 60);
   const m = total % 60;
-  if (!h) return `${m} min`;
-  return m ? `${h} h ${m} min` : `${h} h`;
+  // Con espacios duros, para que la cifra no se separe de su unidad.
+  if (!h) return `${m}\u00a0min`;
+  return m ? `${h}\u00a0h\u00a0${m}\u00a0min` : `${h}\u00a0h`;
 }
 
 const decimals = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
@@ -24,7 +25,7 @@ const integers = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 });
 const clock = new Intl.DateTimeFormat('es-ES', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
 
-export const km = (meters: number) => `${decimals.format(meters / 1000)} km`;
+export const km = (meters: number) => `${decimals.format(meters / 1000)}\u00a0km`;
 export const hour = (at: number) => clock.format(at);
 export const date = (at: number) => day.format(at);
 

@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { ROUTE_BY_ID, ROUTES } from '../../shared/routes.ts';
 import { timelineOf, WALK_SPEED } from '../../shared/timeline.ts';
 import { askToNotify, canNotify, haptic, install, installable, installed, isApple } from '../app/device.ts';
-import { choose, leaveHike, ready, routeIndex, setInsets, startHike, toggleHike } from '../app/director.ts';
+import { choose, dark, leaveHike, ready, routeIndex, setInsets, startHike, toggleHike } from '../app/director.ts';
 import { countdown, date, duration, hour, km, rhythm, routeFacts } from '../app/format.ts';
 import { arrivedAt, eta, paused, place, route as currentRoute, waiting } from '../app/hike.ts';
-import { say, sheet, tab } from '../app/nav.ts';
-import { ApiError, hikes, login, logout, medals, register, user } from '../app/session.ts';
+import { goBack, say, sheet, tab } from '../app/nav.ts';
+import { accounts, ApiError, hikes, login, logout, medals, register, user } from '../app/session.ts';
 import { change, settings } from '../app/settings.ts';
 import type { Settings } from '../app/settings.ts';
 import { sounds, unlock } from '../app/sound.ts';
@@ -39,7 +39,7 @@ const auth = (mode: 'register' | 'login') => () => (sheet.value = { kind: 'auth'
 /* ------------------------------------------------------------------ */
 
 export function Home() {
-  const bank = useInset<HTMLElement>('bottom', 26);
+  const bank = useInset<HTMLElement>('bottom');
   const welcome = useSignal(!user.value && !load('visto', false));
   const start = () => {
     welcome.value = false;
@@ -50,7 +50,7 @@ export function Home() {
   return (
     <div class="rutas">
       <Masthead />
-      <section ref={bank} class={`banco nube ${welcome.value ? 'bienvenida' : ''}`} aria-label={welcome.value ? 'Bienvenida' : 'Elige una ruta'}>
+      <section ref={bank} class={`banco ${welcome.value ? 'bienvenida' : ''}`} aria-label={welcome.value ? 'Bienvenida' : 'Elige una ruta'}>
         {welcome.value ? <Welcome onSkip={start} /> : <RoutePicker />}
       </section>
     </div>
@@ -71,11 +71,17 @@ function Welcome({ onSkip }: { onSkip: () => void }) {
     <div class="saludo">
       <h2>Concéntrate caminando</h2>
       <p>Elige una ruta y trabaja mientras avanzas. En cada parada del camino, descansas de verdad.</p>
-      <div class="acciones">
-        <button class="boton" onClick={auth('register')}>Crear cuenta</button>
-        <button class="boton claro" onClick={auth('login')}>Ya tengo cuenta</button>
-      </div>
-      <button class="enlace" onClick={onSkip}>Probar sin cuenta</button>
+      {accounts ? (
+        <>
+          <div class="acciones">
+            <button class="boton" onClick={auth('register')}>Crear cuenta</button>
+            <button class="boton claro" onClick={auth('login')}>Ya tengo cuenta</button>
+          </div>
+          <button class="enlace" onClick={onSkip}>Probar sin cuenta</button>
+        </>
+      ) : (
+        <div class="acciones"><button class="boton" onClick={onSkip}>Elegir una ruta</button></div>
+      )}
     </div>
   );
 }
@@ -97,7 +103,7 @@ function RoutePicker() {
         </button>
         <div class="marcas">
           {ROUTES.map((r, i) => (
-            <button key={r.id} class={`marca ${medals.value.has(r.id) ? 'hecha' : ''}`} data-marca={r.blaze} aria-label={`${r.name}, ${routeFacts(r).time}`} aria-current={i === index ? 'true' : undefined} onClick={() => choose(i)}>
+            <button key={r.id} class="marca" data-marca={r.blaze} aria-label={`${r.name}, ${routeFacts(r).time}`} aria-current={i === index ? 'true' : undefined} onClick={() => choose(i)}>
               <i />
             </button>
           ))}
@@ -135,8 +141,9 @@ function RoutePicker() {
 /* ------------------------------------------------------------------ */
 
 export function Hud() {
-  const top = useInset<HTMLElement>('top');
-  const bottom = useInset<HTMLElement>('bottom', 34);
+  // Los botones de arriba solo ocupan las esquinas: no le quitan sitio al paisaje.
+  useLayoutEffect(() => setInsets({ top: 0 }), []);
+  const bottom = useInset<HTMLElement>('bottom', 24);
   const quiet = useSignal(false);
 
   // Sin tocar nada durante unos segundos, solo quedan el tiempo y el camino.
@@ -158,7 +165,7 @@ export function Hud() {
 
   const route = currentRoute.value;
   const at = place.value;
-  if (!route || !at) return <><header ref={top} /><section ref={bottom} /></>;
+  if (!route || !at) return <section ref={bottom} />;
 
   const { segment } = at;
   const resting = segment.kind === 'rest';
@@ -166,7 +173,6 @@ export function Hud() {
   const walked = at.walked / timelineOf(route).walkTotal;
   const arrived = arrivedAt.value !== null;
   const stopped = paused.value;
-  const last = segment.index === n - 1;
 
   const state = arrived ? 'Has llegado'
     : waiting.value ? 'Descanso terminado'
@@ -174,34 +180,31 @@ export function Hud() {
     : resting ? 'Descanso'
     : n === 1 ? 'Caminando' : `Tramo ${segment.index + 1} de ${n}`;
 
-  const headline = arrived ? segment.stop.name
-    : waiting.value ? `Rumbo ${toward(segment.stop.the)}`
-    : resting ? segment.stop.name
-    : `${last ? 'Meta' : 'Próxima parada'}: ${segment.stop.name}`;
+  const headline = arrived || (resting && !waiting.value) ? segment.stop.name : `Rumbo ${toward(segment.stop.the)}`;
 
   return (
-    <div class={`marcha ${quiet.value && !stopped && !resting ? 'calma' : ''} ${arrived ? 'llegada' : ''}`}>
-      <header ref={top} class="marcha-cabecera">
+    <div class={`marcha ${dark.value ? 'noche' : ''} ${quiet.value && !stopped && !resting ? 'calma' : ''} ${arrived ? 'llegada' : ''}`}>
+      <header class="marcha-cabecera">
         <button class="redondo discreto" onClick={() => (sheet.value = { kind: 'exit' })} aria-label="Salir de la ruta" disabled={arrived}>
           <CloseIcon />
         </button>
-        <div class="reloj" role="timer" aria-label={`${state}, quedan ${countdown(at.left)}`}>
-          <p class="estado">{state}</p>
-          <p class={`cifras ${stopped && !arrived ? 'parado' : ''}`} aria-hidden="true">
-            {[...countdown(at.left)].map((c, i, all) => <span key={i} class={c === ':' ? 'dos-puntos' : i < all.lastIndexOf(':') ? 'minutos' : ''}>{c}</span>)}
-          </p>
-        </div>
         <SoundButton />
       </header>
 
       <section ref={bottom} class="marcha-pie" aria-label="Progreso de la ruta">
         <Profile route={route} walked={walked} resting={resting ? segment.index : null} />
         <div class="marcha-panel">
+          <div class="reloj" role="timer" aria-label={`${state}, quedan ${countdown(at.left)}`}>
+            <p class="estado">{state}</p>
+            <p class={`cifras ${stopped ? 'parado' : ''}`} aria-hidden="true">
+              {[...countdown(at.left)].map((c, i) => <span key={i} class={c === ':' ? 'dos-puntos' : ''}>{c}</span>)}
+            </p>
+          </div>
           <div class="marcha-texto" key={`${segment.kind}${segment.index}`}>
             <h2>{headline}</h2>
-            <p>{resting ? segment.stop.tip : `Llegada a las ${hour(eta.value)}`}</p>
+            <p>{resting ? segment.stop.tip : `Final de la ruta a las ${hour(eta.value)}`}</p>
           </div>
-          <button class={`redondo mando ${stopped ? 'activo' : ''}`} onClick={toggleHike} disabled={arrived} aria-label={stopped ? 'Seguir caminando' : 'Pausar'}>
+          <button class="redondo mando" onClick={toggleHike} disabled={arrived} aria-label={stopped ? 'Seguir caminando' : 'Pausar'}>
             {stopped ? <PlayIcon /> : <PauseIcon />}
           </button>
         </div>
@@ -259,9 +262,9 @@ export function Medals() {
     <div class="pantalla">
       <header>
         <h1>Medallas</h1>
-        <p>{won.size === 0 ? 'Completa una ruta para colgar la primera.' : won.size === ROUTES.length ? 'Las tienes todas. Menuda temporada.' : `Tienes ${won.size} de ${ROUTES.length}.`}</p>
+        <p>{won.size === 0 ? 'Completa una ruta para ganar la primera.' : won.size === ROUTES.length ? 'Las tienes todas. Menuda temporada.' : `Tienes ${won.size} de ${ROUTES.length}.`}</p>
       </header>
-      <ul class="colgador">
+      <ul class="vitrina">
         {ROUTES.map((route, i) => {
           const record = won.get(route.id);
           return (
@@ -299,10 +302,10 @@ export function Account() {
     <div class="pantalla">
       <header>
         <h1>{me ? me.name : 'Cuenta'}</h1>
-        <p>{me ? me.email : 'Con una cuenta tus medallas te siguen a cualquier dispositivo.'}</p>
+        <p>{me ? me.email : accounts ? 'Con una cuenta tus medallas te siguen a cualquier dispositivo.' : 'Tus medallas se guardan en este dispositivo.'}</p>
       </header>
 
-      {!me && (
+      {accounts && !me && (
         <div class="acciones">
           <button class="boton" onClick={auth('register')}>Crear cuenta</button>
           <button class="boton claro" onClick={auth('login')}>Entrar</button>
@@ -387,6 +390,7 @@ export function Sheets() {
           <MedalSpin id={route.id} back={date(record.first)} />
           <h2>{route.medal}</h2>
           <p>{route.name}, completada {record.count === 1 ? 'una vez' : `${record.count} veces`}. La primera, el {date(record.first)}.</p>
+          <div class="acciones"><button class="boton claro" onClick={goBack}>Cerrar</button></div>
         </BottomSheet>
       );
     }
@@ -411,7 +415,7 @@ function Arrival({ routeId, first, onClose }: { routeId: keyof typeof ROUTE_BY_I
         Has llegado {toward(goal.the)} tras {duration(timelineOf(route).walkTotal)} de concentración
         {first ? '.' : `. Van ${count} veces.`}
       </p>
-      {user.value ? (
+      {user.value || !accounts ? (
         <div class="acciones">
           <button class="boton" onClick={leave(() => (tab.value = 'medallas'))}>Ver mis medallas</button>
           <button class="boton claro" onClick={leave()}>Elegir otra ruta</button>

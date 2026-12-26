@@ -15,6 +15,9 @@ export interface Light {
   /** Altura del sol, en radianes. */
   sunHeight: number;
   stars: number;
+  /** Las dos tintas del cartel: a dónde tiran las sombras y a dónde las luces. */
+  deep: string;
+  pale: string;
 }
 
 export interface Scatter {
@@ -33,6 +36,20 @@ export interface Scatter {
   density?: [number, number];
 }
 
+export interface Ridge {
+  shape: 'peaks' | 'hills' | 'mesas';
+  color: string;
+  /** Color de la cara al sol. */
+  lit: string;
+  height: number;
+  /** Cuánto se la come el aire, de 0 a 1. */
+  haze: number;
+  /** Nieve por encima de esta fracción de la altura. */
+  snow?: number;
+  /** Deja libre el lado del mar. */
+  gap?: boolean;
+}
+
 export interface Biome {
   ground: [string, string];
   patch: [string, string];
@@ -44,10 +61,12 @@ export interface Biome {
   lights: Light[];
   /** Lado desde el que mira la cámara: -1 izquierda, 1 derecha. */
   camSide: 1 | -1;
+  /** Inclinación de más de la cámara, para asomarse a lo que hay abajo. */
+  overlook?: number;
   /** Altura extra del terreno a una distancia u del camino. */
   relief: (s: number, u: number) => number;
   scatter: Scatter[];
-  far: { shape: 'peaks' | 'hills' | 'mesas'; colors: [string, string]; cap?: string; height: number; haze: number; gap?: number }[];
+  far: Ridge[];
   drift: { kind: 'leaves' | 'snow' | 'pollen' | 'dust'; colors: string[]; count: number } | null;
   birds: string | null;
   sea?: { level: number; color: string; light: string };
@@ -66,144 +85,153 @@ const slope = (u: number, left: number, right: number, start = 9) =>
   u < 0 ? left * smooth(start, 72, -u) : right * smooth(start, 72, u);
 
 const day = {
-  sun: '#fff2cf', sunPower: 1.75, shade: '#cfdcff', shadePower: 2.45, sunHeight: 0.85, stars: 0,
+  sun: '#ffe9c4', sunPower: 2.7, shade: '#a9bfd0', shadePower: 1.95, sunHeight: 0.62, stars: 0, deep: '#22404c', pale: '#fbf3dc',
 } as const;
 
 export const BIOMES: Record<RouteId, Biome> = {
   fuente: {
-    ground: ['#93d654', '#93d654'],
-    patch: ['#7cc648', '#7cc648'],
-    path: '#f3d596',
-    edge: '#c79a58',
-    rock: '#a9afbd',
-    rock2: '#c4c9d4',
+    ground: ['#a9b45c', '#a9b45c'],
+    patch: ['#87a055', '#87a055'],
+    path: '#dcc8a2',
+    edge: '#a88f6a',
+    rock: '#8b8f8c',
+    rock2: '#b4b4aa',
     strata: false,
     lights: [
-      { at: 0, skyTop: '#46b8f2', skyLow: '#d3f3ff', ...day },
-      { at: 1, skyTop: '#3aa5ee', skyLow: '#fff0c4', ...day, sun: '#ffe9b0', sunHeight: 0.7 },
+      { at: 0, skyTop: '#74b4cb', skyLow: '#f2f0e0', ...day },
+      { at: 1, skyTop: '#6fa9c2', skyLow: '#fbe6bd', ...day, sun: '#ffdda8', sunHeight: 0.48 },
     ],
     camSide: 1,
-    relief: (s, u) => bumps(s, u) + slope(u, 13, 7) * (0.7 + 0.5 * noise(s / 46, u / 60)),
+    relief: (s, u) => bumps(s, u) * 0.8 + slope(u, 15, 8) * (0.7 + 0.5 * noise(s / 46, u / 60)),
     scatter: [
-      { prop: 'roble', count: 5, from: 7, to: 44, size: [0.9, 1.5], tall: true, tints: ['#ffffff', '#e8ffd8', '#fff6c9'] },
-      { prop: 'arbusto', count: 6, from: 3.2, to: 26, size: [0.6, 1.2] },
-      { prop: 'hierba', count: 46, from: 1.5, to: 17, size: [0.7, 1.4] },
-      { prop: 'flor', count: 36, from: 1.5, to: 13, size: [0.8, 1.4], tints: ['#ffffff', '#ff8fb1', '#ffd23f', '#b9a2ff', '#ff6b5e'] },
-      { prop: 'roca', count: 2, from: 2.6, to: 20, size: [0.4, 1.1] },
-      { prop: 'oveja', count: 2, from: 5, to: 19, size: [0.9, 1.1] },
+      { prop: 'roble', count: 13, from: 8, to: 72, size: [0.95, 1.75], tall: true, tints: ['#ffffff', '#f2ecc8', '#dfe8cf', '#fff0c8'] },
+      { prop: 'arbusto', count: 14, from: 3.2, to: 44, size: [0.6, 1.5], tints: ['#ffffff', '#f4e6c0', '#dce8d0'] },
+      { prop: 'hierba', count: 400, from: 1.02, to: 26, size: [0.7, 1.6], tints: ['#a9b265', '#8fa05c', '#bdbb70', '#9dab62'] },
+      { prop: 'flor', count: 60, from: 1.3, to: 20, size: [0.8, 1.4], tints: ['#fbf4e2', '#fbf4e2', '#e6b85c', '#d98a6a', '#b7a4c4'] },
+      { prop: 'roca', count: 3, from: 2.4, to: 24, size: [0.35, 1] },
+      { prop: 'oveja', count: 3, from: 8, to: 30, size: [0.9, 1.1] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
-      { shape: 'hills', colors: ['#8fd0b0', '#79c3a4'], height: 58, haze: 0.42 },
-      { shape: 'hills', colors: ['#7cc86c', '#6abb60'], height: 34, haze: 0.14 },
+      { shape: 'peaks', color: '#8fb0b8', lit: '#b9c8c0', height: 82, haze: 0.62 },
+      { shape: 'hills', color: '#7ea39c', lit: '#a5bba2', height: 52, haze: 0.42 },
+      { shape: 'hills', color: '#6f9276', lit: '#a0ae78', height: 27, haze: 0.2 },
     ],
-    drift: { kind: 'pollen', colors: ['#ffffff', '#fff3a8'], count: 90 },
-    birds: '#3d4a6b',
-    water: { color: '#3db7e4', light: '#b9f1ff' },
+    drift: { kind: 'pollen', colors: ['#fffbe8', '#fff1c0'], count: 80 },
+    birds: '#2d454c',
+    water: { color: '#5e9fae', light: '#d3ebe6' },
   },
   hayedo: {
-    ground: ['#d9b64a', '#d2a544'],
-    patch: ['#cf8b38', '#c97a35'],
-    path: '#c48f63',
-    edge: '#85553a',
-    rock: '#8d8a94',
-    rock2: '#a8a4ad',
+    ground: ['#bd8f52', '#b5814a'],
+    patch: ['#a06a3e', '#97603a'],
+    path: '#cfa57c',
+    edge: '#8a6248',
+    rock: '#84797a',
+    rock2: '#a89d98',
     strata: false,
     lights: [
-      { at: 0, skyTop: '#6fc6e6', skyLow: '#ffe9c2', ...day, sun: '#ffeab8', sunHeight: 0.62 },
-      { at: 1, skyTop: '#74bbe8', skyLow: '#ffdc9c', ...day, sun: '#ffd795', shade: '#d9d3fb', sunHeight: 0.46 },
+      { at: 0, skyTop: '#96bcc0', skyLow: '#fadca6', ...day, sun: '#ffdfab', sunHeight: 0.5, shade: '#b2b2c8', deep: '#3a2c40', pale: '#fdeac4' },
+      { at: 1, skyTop: '#93acb8', skyLow: '#fac27c', ...day, sun: '#ffce8c', sunHeight: 0.34, shade: '#b3a7c6', deep: '#3d2842', pale: '#fde2b2' },
     ],
     camSide: 1,
-    relief: (s, u) => bumps(s, u) * 1.15 + slope(u, 20, 9) * (0.75 + 0.4 * noise(s / 38, u / 50)),
+    relief: (s, u) => bumps(s, u) + slope(u, 21, 10) * (0.75 + 0.4 * noise(s / 38, u / 50)),
     scatter: [
-      { prop: 'haya', count: 15, from: 5.4, to: 42, size: [0.95, 1.6], tall: true, tints: ['#f0602c', '#f8902f', '#fbbf33', '#d8412d', '#f7a63a'] },
-      { prop: 'arbustoSeco', count: 22, from: 1.7, to: 18, size: [0.6, 1.1] },
-      { prop: 'seta', count: 6, from: 1.7, to: 9, size: [0.8, 1.7] },
+      { prop: 'haya', count: 32, from: 6, to: 74, size: [0.9, 1.6], tall: true, tints: ['#b4552f', '#c9743a', '#dba04a', '#b04f37', '#cf8a40', '#c2643a'] },
+      { prop: 'arbustoSeco', count: 190, from: 1.05, to: 26, size: [0.5, 1.1], tints: ['#b98a4c', '#a3713f', '#c79f5c'] },
+      { prop: 'arbusto', count: 10, from: 3, to: 34, size: [0.5, 1.1], tints: ['#f0b27a', '#e09a68', '#d9b37a'] },
+      { prop: 'seta', count: 6, from: 1.7, to: 9, size: [0.6, 1.1] },
       { prop: 'tronco', count: 1, from: 3.2, to: 13, size: [0.9, 1.3] },
-      { prop: 'roca', count: 3, from: 2.6, to: 22, size: [0.5, 1.3] },
+      { prop: 'roca', count: 3, from: 2.6, to: 26, size: [0.4, 1.2] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
-      { shape: 'hills', colors: ['#d99a78', '#c98668'], height: 70, haze: 0.45 },
-      { shape: 'hills', colors: ['#e0843f', '#cf7034'], height: 40, haze: 0.16 },
+      { shape: 'peaks', color: '#a99aa2', lit: '#cbb3a4', height: 84, haze: 0.6 },
+      { shape: 'hills', color: '#a37a72', lit: '#c99a78', height: 56, haze: 0.4 },
+      { shape: 'hills', color: '#98604e', lit: '#c0804e', height: 30, haze: 0.18 },
     ],
-    drift: { kind: 'leaves', colors: ['#f0602c', '#fbbf33', '#d8412d'], count: 130 },
+    drift: { kind: 'leaves', colors: ['#c0613a', '#dba04a', '#a34a35'], count: 90 },
     birds: null,
-    water: { color: '#4ba9c4', light: '#c8f0f2' },
+    water: { color: '#6f98a0', light: '#e2e6d6' },
   },
   faro: {
-    ground: ['#a9da5e', '#a9da5e'],
-    patch: ['#90c94e', '#90c94e'],
-    path: '#fae7b8',
-    edge: '#d3b071',
-    rock: '#d9b48a',
-    rock2: '#ecd0a5',
+    ground: ['#a9ac6c', '#a9ac6c'],
+    patch: ['#8d9a60', '#8d9a60'],
+    path: '#e6d3ac',
+    edge: '#b89d74',
+    rock: '#a68e78',
+    rock2: '#cdb697',
     strata: true,
     lights: [
-      { at: 0, skyTop: '#2fb1ea', skyLow: '#dff9ff', ...day, sunHeight: 0.95 },
-      { at: 0.7, skyTop: '#2ba3e8', skyLow: '#e6faff', ...day },
-      { at: 1, skyTop: '#4b9de2', skyLow: '#ffd9a8', ...day, sun: '#ffe0a0', sunHeight: 0.5 },
+      { at: 0, skyTop: '#4d9fc4', skyLow: '#e2eff0', ...day, sunHeight: 0.7, deep: '#1f4356' },
+      { at: 0.7, skyTop: '#4f9cc2', skyLow: '#f1ead8', ...day, deep: '#1f4356' },
+      { at: 1, skyTop: '#8ba6bc', skyLow: '#f8cf9f', ...day, sun: '#ffd29a', sunHeight: 0.36, deep: '#28405a' },
     ],
     camSide: -1,
-    relief: (s, u) => bumps(s, Math.min(u, 6)) + slope(u, 16, 0),
+    overlook: 0.1,
+    relief: (s, u) => bumps(s, Math.min(u, 6)) * 0.8 + slope(u, 16, 0),
     scatter: [
-      { prop: 'pinoPiñonero', count: 4, from: 8, to: 46, size: [0.9, 1.4], tall: true, side: -1 },
-      { prop: 'arbusto', count: 7, from: 2.8, to: 24, size: [0.5, 1.1], tints: ['#ffffff', '#e9ffd0'] },
-      { prop: 'hierba', count: 44, from: 1.5, to: 15, size: [0.7, 1.5] },
-      { prop: 'flor', count: 16, from: 1.5, to: 11, size: [0.8, 1.3], tints: ['#ff9ecb', '#ffffff', '#ffd23f'] },
-      { prop: 'roca', count: 3, from: 2.6, to: 7, size: [0.4, 1], tints: ['#ffe9cc'] },
+      { prop: 'pinoPiñonero', count: 9, from: 9, to: 66, size: [0.9, 1.5], tall: true, side: -1 },
+      { prop: 'arbusto', count: 14, from: 2.6, to: 34, size: [0.5, 1.2], tints: ['#ffffff', '#f0e8c8', '#d8e4cc'] },
+      { prop: 'hierba', count: 400, from: 1.02, to: 22, size: [0.7, 1.7], tints: ['#b5b574', '#99a466', '#c8c182', '#a6ad6c'] },
+      { prop: 'flor', count: 40, from: 1.3, to: 14, size: [0.8, 1.3], tints: ['#d99aa8', '#fbf4e2', '#e6b85c'] },
+      { prop: 'roca', count: 4, from: 2.4, to: 8, size: [0.35, 0.95], tints: ['#f4e2c8'] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
-    far: [{ shape: 'hills', colors: ['#93cfb0', '#7dc09d'], height: 46, haze: 0.35, gap: 1 }],
+    far: [
+      { shape: 'hills', color: '#8fb0b4', lit: '#b6c6bc', height: 46, haze: 0.55, gap: true },
+      { shape: 'hills', color: '#7d9f90', lit: '#a9b48c', height: 27, haze: 0.28, gap: true },
+    ],
     drift: null,
-    birds: '#ffffff',
-    sea: { level: 2, color: '#1fa3d0', light: '#5fd6e6' },
+    birds: '#fbf7ea',
+    sea: { level: 2, color: '#2c8299', light: '#86c8c4' },
     bend: 0.0009,
-    water: { color: '#1fa3d0', light: '#5fd6e6' },
+    water: { color: '#2c8299', light: '#86c8c4' },
   },
   ibon: {
-    ground: ['#84c968', '#9ccf7c'],
-    patch: ['#6cb75a', '#84bd6c'],
-    path: '#e2d1ac',
-    edge: '#a18c69',
-    rock: '#9aa3b5',
-    rock2: '#b6bdcb',
+    ground: ['#8b9a66', '#99a075'],
+    patch: ['#6f8560', '#7f8c6a'],
+    path: '#d5c7a8',
+    edge: '#988a70',
+    rock: '#78828b',
+    rock2: '#a5abaa',
     strata: false,
     lights: [
-      { at: 0, skyTop: '#3f9fe8', skyLow: '#ffe6cf', ...day, sun: '#ffeec2', sunHeight: 0.5 },
-      { at: 0.35, skyTop: '#2f8fe4', skyLow: '#cdecfb', ...day },
-      { at: 1, skyTop: '#2a85de', skyLow: '#d6f2ff', ...day, sunHeight: 0.95 },
+      { at: 0, skyTop: '#86a9c0', skyLow: '#f6dcc0', ...day, sun: '#ffdcb0', sunHeight: 0.4, deep: '#1f3850' },
+      { at: 0.35, skyTop: '#7aa5c0', skyLow: '#e8ebe2', ...day, deep: '#1f3a4e' },
+      { at: 1, skyTop: '#719fbd', skyLow: '#e4ecea', ...day, sunHeight: 0.72, deep: '#1f3a4e' },
     ],
     camSide: 1,
-    relief: (s, u) => bumps(s, u) * 1.3 + slope(u, 40, -20, 12) * (0.8 + 0.35 * noise(s / 33, u / 40)),
+    relief: (s, u) => bumps(s, u) * 1.1 + slope(u, 40, -20, 12) * (0.8 + 0.35 * noise(s / 33, u / 40)),
     scatter: [
-      { prop: 'pino', count: 11, from: 6, to: 46, size: [0.85, 1.55], tall: true, density: [1, 0.5], tints: ['#ffffff', '#e4fff0', '#f6ffd9'] },
-      { prop: 'roca', count: 8, from: 2.5, to: 30, size: [0.5, 2.1] },
-      { prop: 'hierba', count: 34, from: 1.5, to: 15, size: [0.7, 1.2] },
-      { prop: 'flor', count: 12, from: 1.5, to: 11, size: [0.7, 1.2], tints: ['#ffffff', '#8fa8ff', '#ffd23f'] },
+      { prop: 'pino', count: 34, from: 6.5, to: 78, size: [0.8, 1.65], tall: true, density: [1, 0.45], tints: ['#ffffff', '#e6ead2', '#d4e2dc'] },
+      { prop: 'roca', count: 9, from: 2.4, to: 34, size: [0.4, 1.9] },
+      { prop: 'arbusto', count: 8, from: 3, to: 30, size: [0.4, 0.9], tints: ['#d8e0c8', '#f0e4c4'] },
+      { prop: 'hierba', count: 340, from: 1.02, to: 22, size: [0.6, 1.3], tints: ['#98a56c', '#7f9264', '#aeb07c'] },
+      { prop: 'flor', count: 26, from: 1.3, to: 13, size: [0.7, 1.1], tints: ['#fbf4e2', '#8f9cc8', '#e6b85c'] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [0.9, 1.2] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
-      { shape: 'peaks', colors: ['#8fb2d8', '#6f94c1'], cap: '#ffffff', height: 128, haze: 0.4 },
-      { shape: 'peaks', colors: ['#7391b8', '#5b799f'], cap: '#f3faff', height: 78, haze: 0.18 },
+      { shape: 'peaks', color: '#86a2b6', lit: '#b9c7c8', height: 146, haze: 0.56, snow: 0.6 },
+      { shape: 'peaks', color: '#64849c', lit: '#a3b2b4', height: 98, haze: 0.34, snow: 0.72 },
+      { shape: 'hills', color: '#4f7076', lit: '#7f9582', height: 38, haze: 0.18 },
     ],
     drift: null,
-    birds: '#2f3b5c',
-    water: { color: '#1c93d2', light: '#8fe3f5' },
+    birds: '#22384a',
+    water: { color: '#3b8196', light: '#a9d0cc' },
   },
   barrancos: {
-    ground: ['#eeac68', '#ec9f5e'],
-    patch: ['#e2954f', '#de8748'],
-    path: '#fbdca2',
-    edge: '#c1713c',
-    rock: '#d5643a',
-    rock2: '#f0a164',
+    ground: ['#d19a68', '#cc8d5c'],
+    patch: ['#b9754c', '#b26a46'],
+    path: '#ecca9e',
+    edge: '#a9694a',
+    rock: '#a85a42',
+    rock2: '#d8956a',
     strata: true,
     lights: [
-      { at: 0, skyTop: '#45b4e2', skyLow: '#ffeec6', ...day, sunHeight: 0.8 },
-      { at: 0.55, skyTop: '#46a6da', skyLow: '#ffdf9f', ...day, sun: '#ffe6ab' },
-      { at: 1, skyTop: '#7a6fc4', skyLow: '#ffb05e', ...day, sun: '#ffbe73', shade: '#dcc0f2', shadePower: 2.3, sunHeight: 0.32 },
+      { at: 0, skyTop: '#93b4b4', skyLow: '#f6e2bd', ...day, sunHeight: 0.6, shade: '#b4aec6', deep: '#43293c', pale: '#fdebc6' },
+      { at: 0.55, skyTop: '#98aab0', skyLow: '#f8d3a0', ...day, sun: '#ffd8a0', sunHeight: 0.46, shade: '#b4a6c4', deep: '#46283e', pale: '#fde5ba' },
+      { at: 1, skyTop: '#8f88a4', skyLow: '#f5a878', ...day, sun: '#ffb47a', sunPower: 1.9, shade: '#a99ac8', sunHeight: 0.26, deep: '#3c2848', pale: '#fdd8ac' },
     ],
     camSide: 1,
     relief: (s, u) => {
@@ -212,51 +240,54 @@ export const BIOMES: Record<RouteId, Biome> = {
       return bumps(s, u) * 0.7 + wall * (u < 0 ? 1 : 0.55);
     },
     scatter: [
-      { prop: 'pita', count: 3, from: 4.2, to: 14, size: [0.8, 1.25], tall: true },
-      { prop: 'chumbera', count: 3, from: 3.6, to: 14, size: [0.7, 1.3] },
-      { prop: 'arbustoSeco', count: 24, from: 1.7, to: 14, size: [0.6, 1.2] },
-      { prop: 'rocaRoja', count: 7, from: 2.6, to: 14, size: [0.35, 1.5] },
+      { prop: 'pita', count: 3, from: 4.2, to: 14, size: [0.7, 1.1], tall: true },
+      { prop: 'chumbera', count: 4, from: 3.6, to: 14, size: [0.6, 1.1] },
+      { prop: 'arbusto', count: 16, from: 2.6, to: 40, size: [0.4, 1], tints: ['#f0d4a8', '#dcc79c', '#c9c8a2'] },
+      { prop: 'arbustoSeco', count: 170, from: 1.05, to: 20, size: [0.5, 1.1], tints: ['#cfa368', '#b98556', '#ddb980'] },
+      { prop: 'rocaRoja', count: 8, from: 2.5, to: 15, size: [0.3, 1.4] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [0.8, 1.1] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
-      { shape: 'mesas', colors: ['#e79a6c', '#d08056'], height: 74, haze: 0.42 },
-      { shape: 'mesas', colors: ['#dd7a49', '#c2623a'], height: 46, haze: 0.16 },
+      { shape: 'mesas', color: '#b79aa4', lit: '#dcb9a4', height: 74, haze: 0.56 },
+      { shape: 'mesas', color: '#a86f66', lit: '#d59a78', height: 54, haze: 0.34 },
+      { shape: 'mesas', color: '#974f42', lit: '#c97c58', height: 32, haze: 0.16 },
     ],
-    drift: { kind: 'dust', colors: ['#ffe3b0'], count: 60 },
-    birds: '#5b3a36',
-    water: { color: '#3aa7bd', light: '#b9ecec' },
+    drift: { kind: 'dust', colors: ['#fbe6c4'], count: 50 },
+    birds: '#4a2f3c',
+    water: { color: '#5f96a0', light: '#dfe8d8' },
   },
   cumbre: {
-    ground: ['#7fae86', '#f4f9ff'],
-    patch: ['#6b9c78', '#dfecfb'],
-    path: '#d8cdbd',
-    edge: '#9a93a0',
-    rock: '#7f8aa3',
-    rock2: '#98a3ba',
+    ground: ['#75897a', '#e9edee'],
+    patch: ['#5d7568', '#cdd9e2'],
+    path: '#cfc4b4',
+    edge: '#8d8a90',
+    rock: '#66717f',
+    rock2: '#8d97a2',
     strata: false,
     lights: [
-      { at: 0, skyTop: '#1c2a63', skyLow: '#5a62a8', sun: '#a9b8ff', sunPower: 0.95, shade: '#8c9be6', shadePower: 2.2, sunHeight: 0.7, stars: 1 },
-      { at: 0.14, skyTop: '#3a4f9c', skyLow: '#f5a58f', sun: '#ffc7a6', sunPower: 1.35, shade: '#b3b8f4', shadePower: 2.3, sunHeight: 0.24, stars: 0.35 },
-      { at: 0.32, skyTop: '#4c9fe6', skyLow: '#ffe3cc', ...day, sun: '#ffe7bd', sunHeight: 0.5 },
-      { at: 0.7, skyTop: '#2f8fe6', skyLow: '#dcf3ff', ...day, sunPower: 1.5, shadePower: 2.3 },
-      { at: 1, skyTop: '#1f7fdf', skyLow: '#cdeeff', ...day, sunPower: 1.45, shadePower: 2.3, sunHeight: 1 },
+      { at: 0, skyTop: '#223a66', skyLow: '#7084ab', sun: '#b9c8ee', sunPower: 1.5, shade: '#7f94c8', shadePower: 2.2, sunHeight: 0.6, stars: 1, deep: '#15233f', pale: '#cdd8ee' },
+      { at: 0.14, skyTop: '#5f6f9a', skyLow: '#f0b59c', sun: '#ffbf98', sunPower: 1.8, shade: '#9aa2cc', shadePower: 1.9, sunHeight: 0.2, stars: 0.35, deep: '#26304f', pale: '#fde0c8' },
+      { at: 0.32, skyTop: '#83abc8', skyLow: '#f6dcc6', ...day, sun: '#ffdcb4', sunHeight: 0.4, deep: '#22395a' },
+      { at: 0.7, skyTop: '#74a3c4', skyLow: '#e6edec', ...day, sunPower: 1.75, shade: '#a8bcdc', deep: '#22395a' },
+      { at: 1, skyTop: '#6699c0', skyLow: '#e2ecee', ...day, sunPower: 1.7, shade: '#a8bcdc', sunHeight: 0.78, deep: '#22395a' },
     ],
     camSide: 1,
-    relief: (s, u) => bumps(s, u) * 1.4 + slope(u, 42, -30, 11) * (0.8 + 0.4 * noise(s / 31, u / 37)),
+    relief: (s, u) => bumps(s, u) * 1.2 + slope(u, 42, -30, 11) * (0.8 + 0.4 * noise(s / 31, u / 37)),
     scatter: [
-      { prop: 'pinoNevado', count: 11, from: 6, to: 46, size: [0.8, 1.5], tall: true, density: [1, 0.12] },
-      { prop: 'rocaNevada', count: 9, from: 2.5, to: 30, size: [0.5, 2] },
-      { prop: 'arbustoSeco', count: 12, from: 1.7, to: 14, size: [0.5, 0.9], density: [1, 0] },
+      { prop: 'pinoNevado', count: 30, from: 6.5, to: 76, size: [0.75, 1.6], tall: true, density: [1, 0.1] },
+      { prop: 'rocaNevada', count: 10, from: 2.4, to: 34, size: [0.4, 1.9] },
+      { prop: 'arbustoSeco', count: 60, from: 1.05, to: 18, size: [0.4, 0.8], density: [1, 0], tints: ['#8f9a80', '#a5a588', '#7c8c7a'] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [1, 1.4] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
-      { shape: 'peaks', colors: ['#9db9e4', '#7b99cc'], cap: '#ffffff', height: 140, haze: 0.4 },
-      { shape: 'peaks', colors: ['#7f98c6', '#647eb0'], cap: '#ffffff', height: 88, haze: 0.18 },
+      { shape: 'peaks', color: '#8ba3c0', lit: '#c6d0d8', height: 156, haze: 0.54, snow: 0.34 },
+      { shape: 'peaks', color: '#6d88aa', lit: '#b3c0cc', height: 108, haze: 0.32, snow: 0.42 },
+      { shape: 'peaks', color: '#546f90', lit: '#94a6b4', height: 56, haze: 0.16, snow: 0.55 },
     ],
-    drift: { kind: 'snow', colors: ['#ffffff'], count: 260 },
+    drift: { kind: 'snow', colors: ['#ffffff'], count: 240 },
     birds: null,
-    water: { color: '#7cc4ea', light: '#e9f9ff' },
+    water: { color: '#7ea9c0', light: '#e6f1f2' },
   },
 };

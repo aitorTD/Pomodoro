@@ -24,16 +24,22 @@ export function BottomSheet({ label, onClose, dismissible = true, class: extra =
     const panel = dialog.firstElementChild as HTMLElement;
     let closing = false;
     if (!dialog.open) dialog.showModal();
+    // Con ratón y teclado se empieza a escribir ya; en el móvil no se abre el teclado sin pedirlo.
+    const first = matchMedia('(hover: hover) and (pointer: fine)').matches && panel.querySelector('input');
+    (first || panel).focus({ preventScroll: true });
 
     const close = () => {
       if (closing) return;
       closing = true;
       dialog.classList.add('saliendo');
       const from = getComputedStyle(panel).transform;
-      const out = panel.animate(
-        [{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: 'translateY(calc(100% + 40px))' }],
-        { duration: 260, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' },
-      );
+      // En pantallas anchas la hoja está en el centro: se desvanece en vez de bajar.
+      const out = matchMedia('(min-width: 860px)').matches
+        ? panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' })
+        : panel.animate(
+            [{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: 'translateY(calc(100% + 40px))' }],
+            { duration: 260, easing: 'cubic-bezier(.4,0,.8,.4)', fill: 'forwards' },
+          );
       out.finished.catch(() => undefined).then(() => done.current());
     };
     setSheetCloser(close);
@@ -104,7 +110,7 @@ export function BottomSheet({ label, onClose, dismissible = true, class: extra =
 
   return (
     <dialog ref={ref} class={`hoja ${extra}`} aria-label={label}>
-      <div class="hoja-panel nube">
+      <div class="hoja-panel" tabIndex={-1}>
         {dismissible && <span class="tirador" aria-hidden="true" />}
         {children}
       </div>

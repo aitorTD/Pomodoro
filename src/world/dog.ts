@@ -4,15 +4,15 @@ import { Sculpt } from './geo.ts';
 import { damp, TAU } from './math.ts';
 import { drawn } from './toon.ts';
 
-const WHITE = '#fffaf0';
-const PATCH = '#8a4f2f';
-const INKY = '#22304f';
+const WHITE = '#f1e9da';
+const PATCH = '#7d4f38';
+const INKY = '#1d2f38';
 
 const bodyGeo = () => new Sculpt()
   .ball(0.17, WHITE, { at: [0, 0, 0], scale: [0.88, 0.92, 1.75] }, 14)
   .ball(0.14, PATCH, { at: [0.045, 0.05, -0.08], scale: [0.95, 0.9, 1.15] }, 12)
-  .ring(0.115, 0.028, '#e5383b', { at: [0, 0.075, 0.26], rot: [-0.65, 0, 0] })
-  .ball(0.03, '#ffd23f', { at: [0, -0.05, 0.32] }, 8)
+  .ring(0.115, 0.028, '#c04a32', { at: [0, 0.075, 0.26], rot: [-0.65, 0, 0] })
+  .ball(0.03, '#dfa935', { at: [0, -0.05, 0.32] }, 8)
   .build();
 const headGeo = () => {
   const s = new Sculpt()
@@ -21,8 +21,7 @@ const headGeo = () => {
     .ball(0.032, INKY, { at: [0, 0.065, 0.275] }, 8);
   for (const x of [-1, 1]) {
     s.ball(0.115, PATCH, { at: [x * 0.066, 0.115, 0.045], scale: [0.85, 1, 1.02] }, 12);
-    s.ball(0.024, INKY, { at: [x * 0.07, 0.115, 0.158] }, 8);
-    s.ball(0.009, '#ffffff', { at: [x * 0.07 + 0.008, 0.126, 0.177] }, 5);
+    s.ball(0.016, INKY, { at: [x * 0.066, 0.115, 0.158] }, 8);
     s.ball(0.07, PATCH, { at: [x * 0.13, 0.19, 0.01], scale: [0.42, 1.05, 0.75], rot: [0.25, 0, x * -0.5] }, 9);
   }
   return s.build();
@@ -49,21 +48,22 @@ export class Dog {
   private moving = 0;
   private sitting = 0;
 
-  constructor(width = 0.016) {
+  constructor() {
     const g = (shared ??= { body: bodyGeo(), head: headGeo(), leg: legGeo(), tail: tailGeo() });
     this.root.add(this.trunk);
     this.trunk.position.y = 0.36;
-    this.trunk.add(drawn(g.body, width));
+    this.trunk.add(drawn(g.body));
     this.head.position.set(0, 0.13, 0.27);
-    this.head.add(drawn(g.head, width));
+    this.head.scale.setScalar(0.84);
+    this.head.add(drawn(g.head));
     this.trunk.add(this.head);
     this.tail.position.set(0, 0.08, -0.27);
-    this.tail.add(drawn(g.tail, width));
+    this.tail.add(drawn(g.tail));
     this.trunk.add(this.tail);
     for (const [x, z] of [[0.085, 0.19], [-0.085, 0.19], [0.085, -0.18], [-0.085, -0.18]] as const) {
       const leg = new THREE.Group();
       leg.position.set(x, -0.08, z);
-      leg.add(drawn(g.leg, width));
+      leg.add(drawn(g.leg));
       this.trunk.add(leg);
       this.legs.push(leg);
     }

@@ -1,5 +1,4 @@
-import '@fontsource-variable/grandstander/index.css';
-import '@fontsource-variable/rubik/index.css';
+import '@fontsource-variable/national-park/index.css';
 import './ui/style.css';
 import { render } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
@@ -7,7 +6,6 @@ import { haptic } from './app/device.ts';
 import { boot, flat, ready } from './app/director.ts';
 import { hiking, tab, toast } from './app/nav.ts';
 import type { Tab } from './app/nav.ts';
-import { medals } from './app/session.ts';
 import { AccountIcon, MedalIcon, RouteIcon } from './ui/icons.tsx';
 import { Account, Home, Hud, Medals, Sheets } from './ui/screens.tsx';
 
@@ -34,9 +32,8 @@ function App() {
         <canvas ref={canvas} id="mundo" aria-hidden="true" />
         <main>
           {hiking.value ? <Hud /> : <Home />}
-          {/* Las otras pestañas suben como una nube y tapan el mundo. */}
-          <Rise open={page === 'medallas'}><Medals /></Rise>
-          <Rise open={page === 'cuenta'}><Account /></Rise>
+          <Page open={page === 'medallas'}><Medals /></Page>
+          <Page open={page === 'cuenta'}><Account /></Page>
         </main>
         {!hiking.value && (
           <nav class="pestanas" aria-label="Secciones">
@@ -47,7 +44,6 @@ function App() {
               }}>
                 <Icon />
                 {label}
-                {id === 'medallas' && medals.value.size > 0 && <span class="cuenta-medallas">{medals.value.size}</span>}
               </button>
             ))}
           </nav>
@@ -59,9 +55,9 @@ function App() {
   );
 }
 
-function Rise({ open, children }: { open: boolean; children: preact.ComponentChildren }) {
+function Page({ open, children }: { open: boolean; children: preact.ComponentChildren }) {
   return (
-    <section class={`subida nube ${open ? 'abierta' : ''}`} inert={!open} aria-hidden={!open}>
+    <section class={`pagina ${open ? 'abierta' : ''}`} inert={!open} aria-hidden={!open}>
       <div class="desliza">{children}</div>
     </section>
   );
@@ -69,6 +65,12 @@ function Rise({ open, children }: { open: boolean; children: preact.ComponentChi
 
 render(<App />, document.getElementById('app')!);
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => undefined));
+if (import.meta.env.PROD) {
+  addEventListener('load', async () => {
+    try {
+      await navigator.serviceWorker.register('./sw.js');
+    } catch {
+      // Sin permiso para guardarse (ventana aislada, HTTP): la app funciona igual, pero necesita red.
+    }
+  });
 }

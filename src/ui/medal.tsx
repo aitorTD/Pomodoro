@@ -1,119 +1,146 @@
-/** Las medallas: una forma, una escena y una cinta con las marcas del sendero. */
+/** Las medallas: insignias esmaltadas con el paisaje de cada ruta y una cinta con las marcas del sendero. */
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { RouteId } from '../../shared/routes.ts';
 import { ROUTE_BY_ID } from '../../shared/routes.ts';
 import { BLAZE_COLOR } from '../world/props.ts';
 
-const INK = '#22304f';
-const GOLD = '#ffc629';
-const GOLD_DARK = '#c98a12';
+const BRASS = '#c09a55';
+const BRASS_LIGHT = '#ead2a0';
+const BRASS_DARK = '#8a6832';
 
 /** Contornos dentro de un cuadro de 200 × 200. */
 const SHAPES: Record<RouteId, string> = {
-  fuente: 'M100 14C128 50 170 84 170 124A70 64 0 0 1 30 124C30 84 72 50 100 14Z',
-  hayedo: 'M66 20H134L180 66V134L134 180H66L20 134V66Z',
-  faro: 'M100 14L124 30L152 28L162 55L186 71L178 99L188 126L164 142L156 170L127 170L104 188L80 172L51 174L41 146L16 131L24 103L13 76L36 59L43 31L72 32Z',
-  ibon: 'M100 12L176 56V144L100 188L24 144V56Z',
-  barrancos: 'M100 10L190 100L100 190L10 100Z',
-  cumbre: 'M100 6L122 40L161 27L160 68L197 86L168 114L186 151L145 153L132 192L100 167L68 192L55 153L14 151L32 114L3 86L40 68L39 27L78 40Z',
+  fuente: 'M100 10C130 48 172 82 172 124A72 66 0 0 1 28 124C28 82 70 48 100 10Z',
+  hayedo: 'M66 16H134Q140 16 144 20L180 56Q184 60 184 66V134Q184 140 180 144L144 180Q140 184 134 184H66Q60 184 56 180L20 144Q16 140 16 134V66Q16 60 20 56L56 20Q60 16 66 16Z',
+  faro: 'M190 100A90 90 0 1 1 10 100A90 90 0 1 1 190 100Z',
+  ibon: 'M94 12Q100 8.500 106 12L172 50Q178 53.500 178 60V140Q178 146.500 172 150L106 188Q100 191.500 94 188L28 150Q22 146.500 22 140V60Q22 53.500 28 50Z',
+  barrancos: 'M93 14Q100 7 107 14L186 93Q193 100 186 107L107 186Q100 193 93 186L14 107Q7 100 14 93Z',
+  cumbre: 'M100 8C128 24 154 28 182 26C188 92 172 154 100 192C28 154 12 92 18 26C46 28 72 24 100 8Z',
 };
 
+/** Paisajes en capas planas, con la misma luz de lado que el mundo. */
 const SCENES: Record<RouteId, ComponentChildren> = {
   fuente: (
     <>
-      <rect width="200" height="200" fill="#bdeeff" />
-      <path d="M0 128Q50 104 100 122T200 116V200H0Z" fill="#8fd65a" />
-      <path d="M0 150Q60 132 200 150V200H0Z" fill="#6cbb45" />
-      <path d="M72 158V96a28 28 0 0 1 56 0v62Z" fill="#ccd2dc" stroke={INK} stroke-width="5" />
-      <circle cx="100" cy="94" r="11" fill={GOLD} stroke={INK} stroke-width="4" />
-      <path d="M100 112v32" stroke="#ffffff" stroke-width="9" stroke-linecap="round" />
-      <path d="M56 146h88l-8 24H64Z" fill="#a2a9b8" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M64 148h72" stroke="#3db7e4" stroke-width="7" stroke-linecap="round" />
+      <rect width="200" height="200" fill="#d6e4dc" />
+      <path d="M0 96Q46 74 96 92T200 82V200H0Z" fill="#a8c1ae" />
+      <path d="M0 118Q60 98 120 114T200 108V200H0Z" fill="#94aa66" />
+      <path d="M44 128V96h6v32Z" fill="#5b4a3a" />
+      <path d="M47 52c17 0 29 11 29 26s-12 26-29 26-29-11-29-26 12-26 29-26Z" fill="#5f7c48" />
+      <path d="M47 52c17 0 29 11 29 26 0 8-4 15-10 20 2-20-8-38-28-45 3-1 6-1 9-1Z" fill="#7f9a55" />
+      <path d="M0 146Q70 130 200 142V200H0Z" fill="#6f8c4a" />
+      <path d="M86 146V94a27 27 0 0 1 54 0v52Z" fill="#d8d0be" />
+      <path d="M86 146V94a27 27 0 0 1 27-27c-10 8-14 16-14 29v50Z" fill="#a9a18f" />
+      <path d="M113 98v34" stroke="#f3faf8" stroke-width="4" stroke-linecap="round" />
+      <path d="M70 132h86v22H70Z" fill="#b7ae9b" />
+      <path d="M70 132h30v22H70Z" fill="#938b7b" />
+      <path d="M76 132h74v5H76Z" fill="#6fa3ab" />
     </>
   ),
   hayedo: (
     <>
-      <rect width="200" height="200" fill="#ffe3ac" />
-      <path d="M0 150Q100 120 200 150V200H0Z" fill="#d9903a" />
-      <path d="M100 172C44 146 40 88 100 30C160 88 156 146 100 172Z" fill="#f0602c" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M100 172C62 146 62 88 100 30Z" fill="#fb8a37" />
-      <path d="M100 186V52M100 148L66 122M100 148L134 122M100 120L66 94M100 120L134 94M100 92L78 74M100 92L122 74" fill="none" stroke={INK} stroke-width="4.5" stroke-linecap="round" />
+      <rect width="200" height="200" fill="#efcf97" />
+      <circle cx="136" cy="66" r="26" fill="#f8e6bd" />
+      <path d="M0 128Q60 108 200 124V200H0Z" fill="#d69a55" />
+      <path d="M100 176C46 148 42 88 100 24C158 88 154 148 100 176Z" fill="#a5432c" />
+      <path d="M100 176C154 148 158 88 100 24Z" fill="#c8643a" />
+      <path d="M100 194V42M100 150L68 126M100 150L132 126M100 122L64 98M100 122L136 98M100 94L74 74M100 94L126 74" fill="none" stroke="#f0c98f" stroke-width="2.800" stroke-linecap="round" />
     </>
   ),
   faro: (
     <>
-      <rect width="200" height="200" fill="#3a6fb5" />
-      <path d="M100 62L0 26V96ZM100 62L200 26V96Z" fill="#ffe98a" />
-      <path d="M0 146Q25 134 50 146T100 146T150 146T200 146V200H0Z" fill="#1fa3d0" />
-      <path d="M0 164Q25 152 50 164T100 164T150 164T200 164V200H0Z" fill="#5fd6e6" />
-      <path d="M84 78h32l9 76H75Z" fill="#ffffff" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M81.500 99h37l2.600 22H79Z" fill="#e5383b" />
-      <path d="M76 143h48l1.500 11H74.500Z" fill="#e5383b" />
-      <rect x="86" y="50" width="28" height="26" rx="3" fill="#fff0a0" stroke={INK} stroke-width="5" />
-      <path d="M80 51a20 18 0 0 1 40 0Z" fill="#e5383b" stroke={INK} stroke-width="5" stroke-linejoin="round" />
+      <rect width="200" height="200" fill="#27495f" />
+      <path d="M0 96Q100 78 200 96V140H0Z" fill="#3b6478" />
+      <path d="M112 58L-20 22V92Z" fill="#f4dc9a" opacity=".5" />
+      <path d="M112 58L220 30V86Z" fill="#f4dc9a" opacity=".85" />
+      <path d="M0 128H200V200H0Z" fill="#2c8299" />
+      <path d="M20 146h46M128 152h52M30 166h26M96 172h60" stroke="#86c8c4" stroke-width="3" stroke-linecap="round" />
+      <path d="M60 200C64 162 82 144 112 142C146 144 168 164 178 200Z" fill="#7d8a55" />
+      <path d="M112 142C146 144 168 164 178 200H128C130 176 124 156 112 142Z" fill="#a3a868" />
+      <path d="M102 70h20l8 76H94Z" fill="#efe8d8" />
+      <path d="M102 70h8l-3 76H94Z" fill="#b9bdb8" />
+      <path d="M99.700 92h24.600l2.200 20h-29Z" fill="#b8432c" />
+      <path d="M96.300 124h31.400l2.300 22H94Z" fill="#b8432c" />
+      <path d="M103 50h18v20h-18Z" fill="#fbe9b4" />
+      <path d="M98 68h28v4H98Z" fill="#3a4a52" />
+      <path d="M100 51a12 13 0 0 1 24 0Z" fill="#9a3624" />
     </>
   ),
   ibon: (
     <>
-      <rect width="200" height="200" fill="#cdecfb" />
-      <path d="M8 118L66 42L104 96L132 62L196 118Z" fill="#7391b8" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M66 42L84 67L74 75L64 67L54 76L46 68Z" fill="#ffffff" />
-      <path d="M132 62L148 80L138 85L129 78L119 84L116 80Z" fill="#ffffff" />
-      <rect y="116" width="200" height="90" fill="#1c93d2" />
-      <path d="M20 119L66 164L104 126L132 152L184 119Z" fill="#4fb4e2" />
-      <path d="M0 117H200" stroke={INK} stroke-width="5" />
-      <path d="M44 146h34M118 138h40M84 168h44" stroke="#c6f2ff" stroke-width="5" stroke-linecap="round" />
+      <rect width="200" height="200" fill="#dbe7e6" />
+      <path d="M0 102L40 66L74 94L110 58L150 92L200 64V130H0Z" fill="#b3c6cd" />
+      <path d="M4 122L70 38L112 104L136 70L196 122Z" fill="#6e8594" />
+      <path d="M70 38L112 104L120 122H78L84 96L68 74Z" fill="#8fa3ad" />
+      <path d="M136 70L196 122H146L148 100Z" fill="#8fa3ad" />
+      <path d="M70 38L92 72L82 80L74 68L64 76L58 62L48 66Z" fill="#f5f6f2" />
+      <path d="M136 70L154 86L144 92L136 84L126 90L124 87Z" fill="#f5f6f2" />
+      <rect y="120" width="200" height="80" fill="#2f7f93" />
+      <path d="M22 120L70 172L108 126L136 152L178 120Z" fill="#4f9cad" />
+      <path d="M44 144h30M112 138h36M76 160h46" stroke="#bfe0e0" stroke-width="2.600" stroke-linecap="round" />
+      <path d="M30 168l12-46 12 46ZM48 176l10-38 10 38ZM150 172l11-44 11 44Z" fill="#2c5046" />
+      <path d="M0 164Q40 152 76 172T200 166V200H0Z" fill="#54734f" />
     </>
   ),
   barrancos: (
     <>
-      <rect width="200" height="200" fill="#ffc46b" />
-      <circle cx="100" cy="92" r="34" fill="#ff7a3c" />
-      <circle cx="100" cy="92" r="25" fill="#ffe27a" />
-      <path d="M0 150H200V200H0Z" fill="#e98a51" />
-      <path d="M38 156C34 96 58 50 100 50S166 96 162 156H134C138 112 124 84 100 84S62 112 66 156Z" fill="#d5643a" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M47 118l18 5M55 88l17 11M135 123l18-5M128 99l17-11" stroke="#f0a164" stroke-width="6" stroke-linecap="round" />
+      <rect width="200" height="200" fill="#f3cf95" />
+      <circle cx="104" cy="92" r="27" fill="#fbeac0" />
+      <path d="M0 112H28L36 92H66L74 112H130L138 98H172L180 112H200V160H0Z" fill="#dca06d" />
+      <path d="M0 140Q100 128 200 140V200H0Z" fill="#b8613f" />
+      <path d="M34 150C32 92 56 52 100 52S168 92 166 150H138C140 112 126 82 100 82S60 112 62 150Z" fill="#c8693f" />
+      <path d="M34 150C32 92 56 52 100 52C80 62 50 92 52 150Z" fill="#96432e" />
+      <path d="M138 150C140 112 126 82 100 82C120 78 148 104 146 150Z" fill="#96432e" />
+      <path d="M118 57Q132 62 143 74M150 84Q160 100 162 118" fill="none" stroke="#e39a63" stroke-width="4" stroke-linecap="round" />
+      <path d="M0 158Q80 142 200 160V200H0Z" fill="#8d3f2c" />
     </>
   ),
   cumbre: (
     <>
-      <rect width="200" height="200" fill="#2b4a9b" />
-      <path d="M0 120L200 90V200H0Z" fill="#f5a58f" opacity=".75" />
-      <path d="M14 176L100 62L186 176Z" fill="#7f98c6" stroke={INK} stroke-width="5" stroke-linejoin="round" />
-      <path d="M100 62L133 106L118 116L106 104L92 119L80 105L68 105Z" fill="#ffffff" />
-      <path d="M100 62V30" stroke={INK} stroke-width="5" stroke-linecap="round" />
-      <path d="M102 30L132 39L102 49Z" fill={GOLD} stroke={INK} stroke-width="4" stroke-linejoin="round" />
-      <path d="M52 62v0M150 72v0M66 40v0M44 92v0M158 100v0" stroke="#ffffff" stroke-width="7" stroke-linecap="round" />
+      <rect width="200" height="200" fill="#2c4168" />
+      <path d="M0 84Q100 64 200 84V200H0Z" fill="#6b739c" />
+      <path d="M0 106Q100 90 200 106V200H0Z" fill="#e2a68f" />
+      <path d="M0 140L44 100L78 130L128 96L200 144V200H0Z" fill="#8790ad" />
+      <path d="M6 182L100 56L194 182Z" fill="#4d6284" />
+      <path d="M100 56L194 182H112L120 140L104 110Z" fill="#8ba0b8" />
+      <path d="M100 56L136 104L122 112L112 100L102 116L90 102L78 110L68 99Z" fill="#dfe6ec" />
+      <path d="M100 56L136 104L122 112L112 100L104 110Z" fill="#ffffff" />
+      <path d="M100 58V34" stroke="#efe8d8" stroke-width="2.600" stroke-linecap="round" />
+      <path d="M101 34L121 40L101 46Z" fill="#c8472f" />
+      <path d="M52 50v0M146 44v0M70 70v0M40 76v0M158 72v0M130 62v0" stroke="#ffffff" stroke-width="3.600" stroke-linecap="round" />
     </>
   ),
 };
 
-const inner = 'translate(100 100) scale(.8) translate(-100 -100)';
+const inset = (k: number) => `translate(100 100) scale(${k}) translate(-100 -100)`;
 
 /** Cara de la medalla, sin cinta. */
 function Coin({ id, uid }: { id: RouteId; uid: string }) {
   const shape = SHAPES[id];
+  const key = `${uid}-${id}`;
   return (
     <svg viewBox="0 0 200 200" aria-hidden="true">
-      <clipPath id={`${uid}-${id}`}>
-        <path d={shape} transform={inner} />
+      <clipPath id={key}>
+        <path d={shape} transform={inset(0.89)} />
       </clipPath>
-      <path d={shape} fill={GOLD} stroke={INK} stroke-width="6" stroke-linejoin="round" />
-      <path d={shape} fill="none" stroke="#ffe89a" stroke-width="5" stroke-linejoin="round" transform="translate(100 100) scale(.9) translate(-100 -100)" />
-      <g clip-path={`url(#${uid}-${id})`}>{SCENES[id]}</g>
-      <path d={shape} fill="none" stroke={INK} stroke-width="6" stroke-linejoin="round" transform={inner} />
+      <linearGradient id={`${key}-canto`} x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color={BRASS_LIGHT} />
+        <stop offset=".5" stop-color={BRASS} />
+        <stop offset="1" stop-color={BRASS_DARK} />
+      </linearGradient>
+      <path d={shape} fill={`url(#${key}-canto)`} />
+      <g clip-path={`url(#${key})`}>{SCENES[id]}</g>
+      <path d={shape} fill="none" stroke={BRASS_DARK} stroke-opacity=".5" stroke-width="1.500" transform={inset(0.89)} />
     </svg>
   );
 }
 
 function Ribbon({ id, earned = true }: { id: RouteId; earned?: boolean }) {
-  const color = earned ? BLAZE_COLOR[ROUTE_BY_ID[id].blaze] : '#c3d2ec';
-  const ink = earned ? INK : '#a9bbdc';
   return (
-    <svg class="cinta" viewBox="0 0 90 100" aria-hidden="true">
-      <path d="M12 0H78V74L45 97L12 74Z" fill={color} stroke={ink} stroke-width="5" stroke-linejoin="round" />
-      <path d="M30 0H60V84.500L45 95L30 84.500Z" fill={earned ? '#ffffff' : '#dbe6f8'} />
+    <svg class="cinta" viewBox="0 0 60 90" aria-hidden="true">
+      <path d="M0 0H60V90H0Z" fill={earned ? BLAZE_COLOR[ROUTE_BY_ID[id].blaze] : '#c9d3ce'} />
+      <path d="M20 0H40V90H20Z" fill={earned ? '#f7f5ee' : '#dbe3df'} />
     </svg>
   );
 }
@@ -121,14 +148,15 @@ function Ribbon({ id, earned = true }: { id: RouteId; earned?: boolean }) {
 /** Medalla plana, para la colección. */
 export function MedalArt({ id, earned }: { id: RouteId; earned: boolean }) {
   return (
-    <div class={`medalla ${earned ? '' : 'pendiente'}`}>
+    <div class="medalla">
       <Ribbon id={id} earned={earned} />
       <div class="moneda">
         {earned ? (
           <Coin id={id} uid="col" />
         ) : (
           <svg viewBox="0 0 200 200" aria-hidden="true">
-            <path d={SHAPES[id]} fill="#dbe6f8" stroke="#a9bbdc" stroke-width="6" stroke-dasharray="13 11" stroke-linecap="round" stroke-linejoin="round" />
+            <path d={SHAPES[id]} fill="#c9d3ce" />
+            <path d={SHAPES[id]} fill="#dbe3df" transform={inset(0.89)} />
           </svg>
         )}
       </div>
@@ -191,8 +219,8 @@ export function MedalSpin({ id, back }: { id: RouteId; back: string }) {
       <Ribbon id={id} />
       <div class="moneda volumen" ref={coin} data-sin-arrastre>
         {LAYERS.map((z) => (
-          <svg key={z} viewBox="0 0 200 200" aria-hidden="true" style={{ transform: `translateZ(${-z * 1.6}px)` }}>
-            <path d={SHAPES[id]} fill={GOLD_DARK} stroke={INK} stroke-width="6" stroke-linejoin="round" />
+          <svg key={z} viewBox="0 0 200 200" aria-hidden="true" style={{ transform: `translateZ(${-z * 1.1}px)` }}>
+            <path d={SHAPES[id]} fill={BRASS_DARK} />
           </svg>
         ))}
         <div class="cara">
@@ -201,8 +229,8 @@ export function MedalSpin({ id, back }: { id: RouteId; back: string }) {
         <div class="cara reverso">
           <svg viewBox="0 0 200 200" aria-hidden="true">
             <g transform="translate(200 0) scale(-1 1)">
-              <path d={SHAPES[id]} fill={GOLD} stroke={INK} stroke-width="6" stroke-linejoin="round" />
-              <path d={SHAPES[id]} fill="none" stroke={GOLD_DARK} stroke-width="5" stroke-linejoin="round" transform={inner} />
+              <path d={SHAPES[id]} fill={BRASS} />
+              <path d={SHAPES[id]} fill="#d3b276" transform={inset(0.89)} />
             </g>
             <text x="100" y="98" text-anchor="middle">Pomontaña</text>
             <text x="100" y="121" text-anchor="middle" class="fecha">{back}</text>

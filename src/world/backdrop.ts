@@ -1,8 +1,11 @@
-/** Todo lo que queda lejos: cielo, montañas, nubes, aves y lo que flota en el aire. */
+/** Todo lo que queda lejos: cielo, montañas, niebla, aves y lo que flota en el aire. */
 import * as THREE from 'three';
-import type { Biome, Light } from './biomes.ts';
+import type { Biome, Light, Ridge } from './biomes.ts';
 import { clamp, lerp, noise, rng, smooth, TAU } from './math.ts';
 import { world } from './toon.ts';
+
+const COLORS = ['skyTop', 'skyLow', 'sun', 'shade', 'deep', 'pale'] as const;
+const NUMBERS = ['sunPower', 'shadePower', 'sunHeight', 'stars'] as const;
 
 /** Luz ya mezclada para un momento concreto. */
 export class Mood {
@@ -10,6 +13,8 @@ export class Mood {
   readonly skyLow = new THREE.Color();
   readonly sun = new THREE.Color();
   readonly shade = new THREE.Color();
+  readonly deep = new THREE.Color();
+  readonly pale = new THREE.Color();
   sunPower = 1;
   shadePower = 1;
   sunHeight = 1;
@@ -22,30 +27,45 @@ export class Mood {
     const b = lights[i]!;
     const a = lights[Math.max(0, i - 1)]!;
     const f = b === a ? 0 : clamp((t - a.at) / (b.at - a.at), 0, 1);
-    this.skyTop.set(a.skyTop).lerp(this.tmp.set(b.skyTop), f);
-    this.skyLow.set(a.skyLow).lerp(this.tmp.set(b.skyLow), f);
-    this.sun.set(a.sun).lerp(this.tmp.set(b.sun), f);
-    this.shade.set(a.shade).lerp(this.tmp.set(b.shade), f);
-    this.sunPower = lerp(a.sunPower, b.sunPower, f);
-    this.shadePower = lerp(a.shadePower, b.shadePower, f);
-    this.sunHeight = lerp(a.sunHeight, b.sunHeight, f);
-    this.stars = lerp(a.stars, b.stars, f);
+    for (const key of COLORS) this[key].set(a[key]).lerp(this.tmp.set(b[key]), f);
+    for (const key of NUMBERS) this[key] = lerp(a[key], b[key], f);
     return this;
   }
 
   /** Se acerca a otra luz, para fundir una ruta con la siguiente. */
   mix(other: Mood, f: number): this {
-    this.skyTop.lerp(other.skyTop, f);
-    this.skyLow.lerp(other.skyLow, f);
-    this.sun.lerp(other.sun, f);
-    this.shade.lerp(other.shade, f);
-    this.sunPower = lerp(this.sunPower, other.sunPower, f);
-    this.shadePower = lerp(this.shadePower, other.shadePower, f);
-    this.sunHeight = lerp(this.sunHeight, other.sunHeight, f);
-    this.stars = lerp(this.stars, other.stars, f);
+    for (const key of COLORS) this[key].lerp(other[key], f);
+    for (const key of NUMBERS) this[key] = lerp(this[key], other[key], f);
     return this;
   }
+
+  /** Pasa las dos tintas y la niebla a todos los materiales, en valores de pantalla. */
+  ink(): void {
+    screen(this.deep, world.uDeep.value);
+    screen(this.pale, world.uPale.value);
+    screen(this.skyLow, world.uMist.value);
+  }
 }
+
+const srgb = new THREE.Color();
+const screen = (color: THREE.Color, out: THREE.Vector3) => {
+  srgb.copy(color).convertLinearToSRGB();
+  out.set(srgb.r, srgb.g, srgb.b);
+};
+
+const FBM = /* glsl */ `
+float hash2(vec2 p) { p = fract(p * vec2(0.1031, 0.1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 19.0); }
+float soft(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * soft(p); p = mat2(1.62, 1.18, -1.18, 1.62) * p + 7.3; a *= 0.5; }
+  return v / 0.9375;
+}
+`;
 
 export class Sky {
   readonly group = new THREE.Group();
@@ -55,23 +75,17 @@ export class Sky {
     uTop: { value: new THREE.Color() },
     uLow: { value: new THREE.Color() },
     uSun: { value: new THREE.Color() },
+    uShade: { value: new THREE.Color() },
     uSunDir: { value: this.sunDirection },
     uStars: { value: 0 },
-    /** Tramo de altura en el que el color bajo pasa al alto. */
-    uBand: { value: new THREE.Vector2(-0.12, 0.62) },
+    uSpan: { value: 0.5 },
     uTime: world.uTime,
   };
-  private readonly clouds: THREE.InstancedMesh;
-  private readonly cloudSeeds: { a: number; r: number; y: number; s: number; v: number }[] = [];
-  private readonly cloudUniforms = {
-    uLit: { value: new THREE.Color('#ffffff') },
-    uShade: { value: new THREE.Color() },
-  };
 
-  /** `sink` baja nubes y horizonte, para las escenas que se miran desde arriba. */
-  constructor(clouds: number, azimuth = -0.75, sink = 0) {
+  /** `span`: altura a la que el cielo ya tiene su color pleno. */
+  constructor(azimuth = -0.75, span = 0.5) {
     this.azimuth = azimuth;
-    if (sink) this.uniforms.uBand.value.set(-0.62, -0.08);
+    this.uniforms.uSpan.value = span;
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(600, 32, 20),
       new THREE.ShaderMaterial({
@@ -81,221 +95,153 @@ export class Sky {
         uniforms: this.uniforms,
         vertexShader: `varying vec3 vDir; void main() { vDir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: /* glsl */ `
-          uniform vec3 uTop, uLow, uSun, uSunDir; uniform vec2 uBand; uniform float uStars, uTime; varying vec3 vDir;
+          uniform vec3 uTop, uLow, uSun, uSunDir, uShade; uniform float uStars, uTime, uSpan; varying vec3 vDir;
+          ${FBM}
           float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
           void main() {
             vec3 d = normalize(vDir);
-            float h = smoothstep(uBand.x, uBand.y, d.y);
-            vec3 col = mix(sqrt(uLow), sqrt(uTop), h);
+            float h = smoothstep(-0.05, uSpan, d.y);
+            vec3 col = mix(sqrt(uLow), sqrt(uTop), pow(h, 0.8));
             col *= col;
-            float s = dot(d, uSunDir);
-            // Sol de tebeo: un disco limpio y dos halos.
-            col = mix(col, uSun, 0.22 * step(0.955, s) * (1.0 - uStars * 0.5));
-            col = mix(col, uSun, 0.35 * step(0.978, s) * (1.0 - uStars * 0.5));
-            col = mix(col, mix(uSun, vec3(1.0), 0.65), smoothstep(0.9898, 0.9904, s));
+            float s = max(dot(d, uSunDir), 0.0);
+            col = mix(col, uSun, (pow(s, 6.0) * 0.28 + pow(s, 48.0) * 0.4) * (1.0 - uStars * 0.6));
             if (uStars > 0.01) {
-              vec3 cell = floor(d * 70.0);
+              vec3 cell = floor(d * 90.0);
               float r = hash(cell);
-              vec3 c = (cell + 0.5 + (vec3(hash(cell + 1.0), hash(cell + 2.0), hash(cell + 3.0)) - 0.5) * 0.6) / 70.0;
-              float size = 0.0016 + 0.0026 * hash(cell + 5.0);
-              float star = step(0.972, r) * step(distance(d, normalize(c)), size);
-              col += star * uStars * smoothstep(uBand.x + 0.14, uBand.y, d.y) * (0.7 + 0.3 * sin(uTime * 2.0 + r * 90.0));
+              vec3 c = (cell + 0.5 + (vec3(hash(cell + 1.0), hash(cell + 2.0), hash(cell + 3.0)) - 0.5) * 0.6) / 90.0;
+              float size = 0.0011 + 0.0017 * hash(cell + 5.0);
+              float star = step(0.955, r) * smoothstep(size, size * 0.4, distance(d, normalize(c)));
+              col += star * uStars * smoothstep(0.05, 0.45, d.y) * (0.65 + 0.35 * sin(uTime * 1.4 + r * 90.0));
+            }
+            // Nubes altas y largas, en dos aguadas.
+            if (d.y > 0.0) {
+              vec2 p = d.xz / (d.y + 0.16);
+              p = vec2(p.x * 0.8 + p.y * 0.35, p.y * 2.0) + vec2(uTime * 0.006, 0.0);
+              float n = fbm(p + 3.1);
+              float lit = fbm(p + 3.1 + vec2(0.16, -0.1) * sign(uSunDir.x));
+              float body = smoothstep(0.52, 0.66, n) * smoothstep(0.02, 0.22, d.y) * 0.85;
+              vec3 cloud = mix(mix(uTop, uShade, 0.35), mix(uSun, vec3(1.0), 0.45), smoothstep(-0.05, 0.09, n - lit + 0.03));
+              cloud = mix(cloud, uTop * 1.15, uStars * 0.8);
+              col = mix(col, mix(col, cloud, 0.8), body);
             }
             gl_FragColor = vec4(col, 1.0);
             #include <colorspace_fragment>
+            // Un grano mínimo evita que el degradado haga bandas.
+            gl_FragColor.rgb += (hash2(gl_FragCoord.xy) - 0.5) / 160.0;
           }`,
       }),
     );
     dome.renderOrder = -10;
     dome.frustumCulled = false;
     this.group.add(dome);
-
-    const puff = new THREE.IcosahedronGeometry(1, 3);
-    const material = new THREE.ShaderMaterial({
-      uniforms: this.cloudUniforms,
-      vertexShader: /* glsl */ `
-        attribute vec2 base; varying float vH; varying vec3 vP;
-        void main() {
-          vec4 p = instanceMatrix * vec4(position, 1.0);
-          vH = (p.y - base.x) / base.y;
-          vP = p.xyz / base.y;
-          gl_Position = projectionMatrix * modelViewMatrix * p;
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform vec3 uLit, uShade; varying float vH; varying vec3 vP;
-        void main() {
-          // La panza de la nube va en sombra, con un borde ondulado y continuo.
-          float edge = 0.34 + 0.09 * sin(vP.x * 2.6 + vP.z * 2.1) + 0.05 * sin(vP.x * 5.3 - vP.z * 4.0);
-          vec3 col = mix(uShade, uLit, smoothstep(edge - 0.02, edge + 0.02, vH));
-          gl_FragColor = vec4(col, 1.0);
-          #include <colorspace_fragment>
-        }`,
-    });
-    const random = rng(77);
-    const PUFFS = 6;
-    this.clouds = new THREE.InstancedMesh(puff, material, clouds * PUFFS);
-    this.clouds.frustumCulled = false;
-    this.clouds.renderOrder = -6;
-    for (let i = 0; i < clouds; i++) {
-      this.cloudSeeds.push({
-        a: (i / clouds) * TAU + random() * 0.4,
-        r: 230 + random() * 130,
-        y: 62 + random() * 85 - sink,
-        s: 9 + random() * 11,
-        v: 0.0025 + random() * 0.003,
-      });
-    }
-    const base = new Float32Array(clouds * PUFFS * 2);
-    this.cloudSeeds.forEach((c, i) => {
-      for (let j = 0; j < PUFFS; j++) base.set([c.y, c.s], (i * PUFFS + j) * 2);
-    });
-    puff.setAttribute('base', new THREE.InstancedBufferAttribute(base, 2));
-    this.group.add(this.clouds);
-    this.placeClouds(0);
   }
 
-  private placeClouds(time: number): void {
-    const m = new THREE.Matrix4();
-    let k = 0;
-    this.cloudSeeds.forEach((c, i) => {
-      const a = c.a + time * c.v;
-      const x = Math.cos(a) * c.r;
-      const z = Math.sin(a) * c.r;
-      // Los bultos se reparten a lo largo de la tangente, planos por abajo.
-      const tx = -Math.sin(a);
-      const tz = Math.cos(a);
-      for (let j = 0; j < 6; j++) {
-        const f = (j - 2.5) / 2.5;
-        const size = c.s * (1.05 - Math.abs(f) * 0.62) * (0.85 + 0.3 * Math.abs(noise(i * 3.1, j * 1.7)));
-        m.makeScale(size * 1.15, size * 0.8, size);
-        m.setPosition(x + tx * f * c.s * 2.1, c.y + size * 0.42, z + tz * f * c.s * 2.1);
-        this.clouds.setMatrixAt(k++, m);
-      }
-    });
-    this.clouds.instanceMatrix.needsUpdate = true;
-  }
-
-  update(mood: Mood, camera: THREE.Camera, time: number, heading = 0): void {
+  update(mood: Mood, camera: THREE.Camera, heading = 0): void {
     this.group.position.copy(camera.position);
     this.uniforms.uTop.value.copy(mood.skyTop);
     this.uniforms.uLow.value.copy(mood.skyLow);
     this.uniforms.uSun.value.copy(mood.sun);
+    this.uniforms.uShade.value.copy(mood.shade);
     this.uniforms.uStars.value = mood.stars;
-    this.cloudUniforms.uLit.value.set('#ffffff').lerp(mood.shade, mood.stars * 0.75);
-    this.cloudUniforms.uShade.value.copy(mood.skyTop).lerp(this.cloudUniforms.uLit.value, 0.62);
     const h = mood.sunHeight;
     const a = this.azimuth + heading;
     this.sunDirection.set(Math.sin(a) * Math.cos(h), Math.sin(h), -Math.cos(a) * Math.cos(h)).normalize();
-    this.placeClouds(time);
   }
 }
 
-/** Siluetas recortadas en capas, como un teatrillo de papel. */
+/** Perfil de una sierra, entre 0 y 1, en función del rumbo. */
+function skyline(shape: Ridge['shape'], angle: number, seed: number): number {
+  const x = Math.cos(angle);
+  const z = Math.sin(angle);
+  const n = (f: number, k: number) => noise(x * f + seed + k, z * f - seed * 0.7 + k * 2);
+  if (shape === 'peaks') {
+    const big = 1 - Math.abs(n(2.6, 0)) * 1.5;
+    const mid = 1 - Math.abs(n(6.4, 5)) * 1.6;
+    const small = 1 - Math.abs(n(15, 9)) * 1.6;
+    const fine = n(38, 13);
+    return clamp(0.1 + 0.5 * Math.max(0, big) ** 1.4 + 0.28 * mid * (0.5 + big * 0.5) + 0.1 * small + 0.035 * fine, 0.04, 1);
+  }
+  if (shape === 'mesas') {
+    const raw = n(3.4, 0) * 0.5 + 0.5 + n(9, 4) * 0.12;
+    const shelf = (from: number, to: number) => smooth(from, from + 0.035, raw) * to;
+    return clamp(0.12 + raw * 0.12 + shelf(0.42, 0.34) + shelf(0.6, 0.3) + shelf(0.74, 0.16) + n(26, 7) * 0.012, 0.04, 1);
+  }
+  return clamp(0.42 + n(2.4, 0) * 0.42 + n(6, 3) * 0.16 + n(16, 8) * 0.04 + Math.abs(n(60, 2)) * 0.02, 0.04, 1);
+}
+
+/** Sierras en capas: cuanto más lejos, más se las come el aire. */
 export class FarLand {
   readonly mesh: THREE.Mesh;
   private readonly uniforms = {
     uLow: { value: new THREE.Color() },
-    uTint: { value: new THREE.Color() },
+    uSun: { value: new THREE.Color() },
+    uShade: { value: new THREE.Color() },
+    /** Tinte que iguala las sierras del menú con la luz de cada ruta. */
+    uWash: { value: new THREE.Color() },
+    uWashed: { value: 0 },
+    uNight: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
   };
 
-  constructor(biome: Biome, seed: number) {
-    const positions: number[] = [];
-    const colors: number[] = [];
-    const hazes: number[] = [];
-    const random = rng(seed);
-    const c = new THREE.Color();
-    const base = -110;
+  constructor(ridges: Ridge[], seed: number, sunSide: number) {
+    const N = 560;
+    const ROWS = 7;
+    const BASE = -70;
+    const position: number[] = [];
+    const tone: number[] = [];
+    const lit: number[] = [];
+    const info: number[] = [];
+    const index: number[] = [];
+    const a = new THREE.Color();
+    const b = new THREE.Color();
 
-    biome.far.forEach((layer, index) => {
-      const radius = 470 - index * 60;
-      const at = (angle: number, y: number): [number, number, number] => [
-        Math.sin(angle) * radius, y, -Math.cos(angle) * radius,
-      ];
-      const tri = (tone: string, ...points: [number, number][]) => {
-        c.set(tone);
-        for (const [a, y] of points) {
-          positions.push(...at(a, y));
-          colors.push(c.r, c.g, c.b);
-          hazes.push(layer.haze);
-        }
-      };
-      const quad = (tone: string, a: [number, number], b: [number, number], d: [number, number], e: [number, number]) => {
-        tri(tone, a, b, d);
-        tri(tone, a, d, e);
-      };
-      const [lit, dark] = layer.colors;
-      // En la costa se deja libre el lado del mar.
-      const open = (a: number) => (layer.gap ? Math.sin(a) > -0.25 : false);
-
-      if (layer.shape === 'hills') {
-        const n = 220;
-        const top = (i: number) => {
-          const a = (i / n) * TAU;
-          const wave = noise(Math.cos(a) * 3.2 + seed + index * 9, Math.sin(a) * 3.2) * 0.5 + 0.5;
-          const small = noise(Math.cos(a) * 9 + index * 5, Math.sin(a) * 9 + seed) * 0.5 + 0.5;
-          const fade = layer.gap ? smooth(-0.2, -0.6, Math.sin(a)) : 1;
-          return base * (1 - fade) + (layer.height * (0.25 + wave * 0.75 + small * 0.2)) * fade;
-        };
-        for (let i = 0; i < n; i++) {
-          const a0 = (i / n) * TAU;
-          const a1 = ((i + 1) / n) * TAU;
-          quad(lit, [a0, base], [a1, base], [a1, top(i + 1)], [a0, top(i)]);
-          const band = 0.55;
-          quad(dark, [a0, base], [a1, base], [a1, top(i + 1) * band - 14], [a0, top(i) * band - 14]);
-        }
-        return;
-      }
-
-      const count = layer.shape === 'mesas' ? 13 : 20;
-      for (let i = 0; i < count; i++) {
-        const a = (i / count) * TAU + (random() - 0.5) * 0.16;
-        if (open(a)) continue;
-        const h = layer.height * (0.5 + random() * 0.55);
-        const w = (layer.shape === 'mesas' ? 0.14 : 0.21) * (0.75 + random() * 0.6);
-        if (layer.shape === 'mesas') {
-          const shoulder = w * 1.5;
-          const split = w * (0.1 + random() * 0.35);
-          quad(lit, [a - shoulder, base], [a + split, base], [a + split, h], [a - w * 0.8, h]);
-          quad(dark, [a + split, base], [a + shoulder, base], [a + w * 0.8, h], [a + split, h]);
-          for (const f of [0.35, 0.62]) {
-            quad(dark, [a - w * 0.95, h * f], [a + split, h * f], [a + split, h * f + 5], [a - w * 0.93, h * f + 5]);
-          }
-          continue;
-        }
-        const peak: [number, number] = [a, h];
-        const l: [number, number] = [a - w, base];
-        const r: [number, number] = [a + w, base];
-        // La arista zigzaguea y separa la cara de sol de la de sombra.
-        const ridge: [number, number][] = [peak];
-        const steps = 5;
-        for (let k = 1; k <= steps; k++) {
-          const y = lerp(h, base, k / steps);
-          ridge.push([a + w * 0.16 * (k % 2 ? 1 : -0.35) * (k / steps + 0.35), y]);
-        }
-        for (let k = 0; k < steps; k++) {
-          tri(lit, l, ridge[k + 1]!, ridge[k]!);
-          tri(dark, r, ridge[k]!, ridge[k + 1]!);
-        }
-        if (layer.cap) {
-          const depth = h * (0.34 + random() * 0.12);
-          const edge = (f: number, y: number): [number, number] => [a + w * f * ((h - y) / (h - base)), y];
-          const y = h - depth;
-          const zig: [number, number][] = [
-            edge(-1, y + depth * 0.18), edge(-0.55, y - depth * 0.12), edge(-0.2, y + depth * 0.3),
-            edge(0.12, y - depth * 0.16), edge(0.5, y + depth * 0.22), edge(1, y),
-          ];
-          c.set(layer.cap);
-          for (let k = 0; k < zig.length - 1; k++) {
-            tri(k < 2 ? layer.cap : `#${c.clone().lerp(new THREE.Color(dark), 0.28).getHexString()}`, peak, zig[k]!, zig[k + 1]!);
+    ridges.forEach((ridge, k) => {
+      const radius = 480 - k * 70;
+      const key = seed + k * 11.3;
+      const tops = Array.from({ length: N }, (_, i) => {
+        const angle = (i / N) * TAU;
+        const open = ridge.gap ? smooth(-0.1, -0.5, Math.sin(angle)) : 1;
+        return lerp(BASE, skyline(ridge.shape, angle, key) * ridge.height, open);
+      });
+      const top = (i: number) => tops[((i % N) + N) % N]!;
+      a.set(ridge.color);
+      b.set(ridge.lit);
+      const first = position.length / 3;
+      for (let i = 0; i <= N; i++) {
+        const angle = (i / N) * TAU;
+        const [x, z] = [Math.sin(angle), -Math.cos(angle)];
+        // Cuánto mira al sol la ladera que baja desde aquí.
+        const toSun = Math.cos(angle) * sunSide;
+        const y0 = top(i);
+        for (let r = 0; r <= ROWS; r++) {
+          const f = (r / ROWS) ** 1.5;
+          // Las aristas bajan en diagonal y el sombreado las sigue.
+          const j = i + Math.round((noise(i * 0.05 + key, r * 0.4) * 7 + Math.sin(i * 0.21) * 2) * f * 2);
+          const drop = (top(j - 2) - top(j + 2)) / ridge.height;
+          const y = lerp(y0, BASE, f);
+          position.push(x * radius, y, z * radius);
+          tone.push(a.r, a.g, a.b);
+          lit.push(b.r, b.g, b.b);
+          info.push(
+            clamp(0.5 + drop * toSun * 9 * (1 - f * 0.35), 0, 1),
+            ridge.haze,
+            y / ridge.height,
+            ridge.snow === undefined ? 9 : ridge.snow + noise(j * 0.33, r * 1.7 + key) * 0.13,
+          );
+          if (i < N && r < ROWS) {
+            const p = first + i * (ROWS + 1) + r;
+            index.push(p, p + 1, p + ROWS + 1, p + 1, p + ROWS + 2, p + ROWS + 1);
           }
         }
       }
     });
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('tone', new THREE.Float32BufferAttribute(colors, 3));
-    geo.setAttribute('haze', new THREE.Float32BufferAttribute(hazes, 1));
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geo.setAttribute('tone', new THREE.Float32BufferAttribute(tone, 3));
+    geo.setAttribute('lit', new THREE.Float32BufferAttribute(lit, 3));
+    geo.setAttribute('info', new THREE.Float32BufferAttribute(info, 4));
+    geo.setIndex(index);
     this.mesh = new THREE.Mesh(
       geo,
       new THREE.ShaderMaterial({
@@ -303,13 +249,24 @@ export class FarLand {
         depthWrite: false,
         depthTest: false,
         uniforms: this.uniforms,
-        vertexShader: `attribute vec3 tone; attribute float haze; varying vec3 vTone; varying float vHaze; varying float vY;
-          void main() { vTone = tone; vHaze = haze; vY = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        vertexShader: `attribute vec3 tone, lit; attribute vec4 info; varying vec3 vTone, vLit, vDir; varying vec4 vInfo;
+          void main() { vTone = tone; vLit = lit; vInfo = info; vDir = mat3(modelMatrix) * position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: /* glsl */ `
-          uniform vec3 uLow, uTint; varying vec3 vTone; varying float vHaze; varying float vY;
+          uniform vec3 uLow, uSun, uShade, uWash; uniform vec3 uSunDir; uniform float uWashed, uNight; varying vec3 vTone, vLit, vDir; varying vec4 vInfo;
           void main() {
-            float mist = clamp(vHaze + smoothstep(30.0, -45.0, vY) * 0.75, 0.0, 1.0);
-            gl_FragColor = vec4(mix(vTone * uTint, uLow, mist), 1.0);
+            float sunny = smoothstep(0.46, 0.56, vInfo.x);
+            vec3 col = mix(vTone, vLit * mix(vec3(1.0), uSun, 0.5), sunny * 0.8);
+            col = mix(col, uWash * (0.94 + sunny * 0.1), uWashed);
+            float snow = smoothstep(vInfo.w - 0.012, vInfo.w + 0.012, vInfo.z);
+            col = mix(col, mix(uShade, vec3(1.0) * mix(vec3(1.0), uSun, 0.35), sunny * 0.85 + 0.1), snow * 0.9);
+            col = mix(col, uWash * 0.8, uNight * 0.75);
+            // El valle se llena de bruma: cada sierra asoma de la anterior.
+            float valley = smoothstep(0.5, -0.1, vInfo.z);
+            float haze = clamp(vInfo.y + valley * (1.0 - vInfo.y) * 0.96, 0.0, 1.0);
+            // La bruma lleva el mismo resplandor que el cielo de detrás.
+            float s = max(dot(normalize(vDir), uSunDir), 0.0);
+            vec3 air = mix(uLow, uSun, (pow(s, 6.0) * 0.28 + pow(s, 48.0) * 0.4) * (1.0 - uNight * 0.6));
+            gl_FragColor = vec4(mix(col, air, haze), 1.0);
             #include <colorspace_fragment>
           }`,
       }),
@@ -318,11 +275,17 @@ export class FarLand {
     this.mesh.frustumCulled = false;
   }
 
-  update(mood: Mood, camera: THREE.Camera, turn: number): void {
+  update(mood: Mood, camera: THREE.Camera, sunDirection: THREE.Vector3, turn: number, washed = 0): void {
+    this.uniforms.uSunDir.value.copy(sunDirection);
     this.mesh.position.copy(camera.position);
     this.mesh.rotation.y = turn;
-    this.uniforms.uLow.value.copy(mood.skyLow);
-    this.uniforms.uTint.value.copy(mood.shade).multiplyScalar(mood.shadePower * 0.4).lerp(mood.sun, 0.6 * Math.min(1, mood.sunPower * 0.6));
+    const u = this.uniforms;
+    u.uLow.value.copy(mood.skyLow);
+    u.uSun.value.copy(mood.sun);
+    u.uShade.value.copy(mood.shade);
+    u.uWash.value.copy(mood.skyTop).lerp(mood.deep, 0.34);
+    u.uWashed.value = washed;
+    u.uNight.value = mood.stars;
   }
 
   dispose(): void {
@@ -331,65 +294,62 @@ export class FarLand {
   }
 }
 
-/** Mar de nubes en tres filas, para las escenas que se miran desde arriba. */
-export class CloudSea {
-  readonly mesh: THREE.Mesh;
-  private readonly uniforms = { uTop: { value: new THREE.Color() }, uLow: { value: new THREE.Color() }, uTime: world.uTime, uShift: { value: 0 }, uAspect: { value: 1 }, uBase: { value: 0 } };
-  /** Altura del mar en la pantalla, de -1 (abajo) a 1 (arriba). */
-  set level(y: number) { this.uniforms.uBase.value = y; }
+const WHITE = new THREE.Color('#ffffff');
+const tmp = new THREE.Color();
+const tmp2 = new THREE.Color();
 
-  constructor() {
+/** Mar de niebla: un plano hasta el horizonte del que asoman las montañas. */
+export class MistSea {
+  readonly mesh: THREE.Mesh;
+  private readonly uniforms = {
+    uLow: { value: new THREE.Color() }, uTop: { value: new THREE.Color() }, uSun: { value: new THREE.Color() },
+    uTime: world.uTime, uEye: { value: new THREE.Vector3() }, uAhead: { value: 1 },
+  };
+
+  constructor(level: number) {
     this.mesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(2, 2),
+      new THREE.PlaneGeometry(2400, 1500).rotateX(-Math.PI / 2).translate(0, level, -560),
       new THREE.ShaderMaterial({
-        depthWrite: false,
-        depthTest: false,
-        transparent: true,
         uniforms: this.uniforms,
-        // Va pegado a la pantalla: siempre cubre la parte de abajo, sea cual sea el encuadre.
-        vertexShader: `varying vec2 vP; void main() { vP = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+        depthWrite: false,
+        transparent: true,
+        vertexShader: `varying vec3 vP; void main() { vec4 p = modelMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
         fragmentShader: /* glsl */ `
-          uniform vec3 uTop, uLow; uniform float uTime, uShift, uAspect, uBase; varying vec2 vP;
-          float puffs(float x, float seed) {
-            // Perfil de cúmulos: el máximo de círculos de distinto tamaño, repetidos.
-            float top = -1.0;
-            for (int i = -1; i <= 1; i++) {
-              float k = floor(x) + float(i);
-              float r = 0.62 + 0.34 * fract(sin(k * 91.7 + seed) * 437.5);
-              float c = k + 0.5 + 0.24 * (fract(sin(k * 37.3 + seed) * 871.3) - 0.5);
-              float d = (x - c) / r;
-              if (abs(d) < 1.0) top = max(top, sqrt(1.0 - d * d) * r);
-            }
-            return top;
-          }
+          uniform vec3 uLow, uTop, uSun, uEye; uniform float uTime; varying vec3 vP;
+          ${FBM}
           void main() {
-            vec4 col = vec4(0.0);
-            float px = fwidth(vP.y) * 1.2;
-            for (int i = 0; i < 3; i++) {
-              float f = float(i);
-              float size = 0.13 + f * 0.05;
-              float x = (vP.x * uAspect + uShift * (0.35 + f * 0.3) + uTime * (0.006 + f * 0.004) + f * 3.7) / (size * 1.9);
-              float line = uBase - f * 0.17 + puffs(x, f * 17.0) * size + 0.035 * sin(vP.x * uAspect * 1.7 + f * 2.0 + uShift);
-              float a = smoothstep(line + px, line - px, vP.y);
-              vec3 tone = mix(uLow, vec3(1.0), 0.4 + f * 0.2);
-              tone = mix(tone, uTop, (1.0 - f * 0.33) * 0.12);
-              tone = mix(tone, vec3(1.0), smoothstep(line - 0.09, line, vP.y) * 0.5);
-              col = mix(col, vec4(tone, 1.0), a);
-            }
-            gl_FragColor = col;
+            float far = distance(vP.xz, uEye.xz);
+            vec2 p = vP.xz * vec2(0.045, 0.075);
+            vec2 warp = vec2(fbm(p + uTime * 0.012), fbm(p + 5.2 - uTime * 0.009));
+            float n = fbm(p * 0.8 + warp * 1.6);
+            float crest = smoothstep(0.36, 0.66, n);
+            vec3 low = mix(uLow, uTop, 0.24);
+            vec3 high = mix(mix(uLow, vec3(1.0), 0.55), uSun, 0.16);
+            vec3 col = mix(low, high, crest);
+            col = mix(col, uLow, smoothstep(90.0, 420.0, far));
+            float edge = 1.0 - smoothstep(420.0, 700.0, far);
+            gl_FragColor = vec4(col, edge);
             #include <colorspace_fragment>
           }`,
       }),
     );
-    this.mesh.renderOrder = -7;
+    this.mesh.renderOrder = -5;
     this.mesh.frustumCulled = false;
   }
 
-  update(mood: Mood, aspect: number, shift: number): void {
-    this.uniforms.uTop.value.copy(mood.skyTop);
+  /** Color medio de la niebla, para lo que se hunde en ella. */
+  tint(out: THREE.Vector3): void {
+    const { uLow, uTop, uSun } = this.uniforms;
+    const high = tmp.copy(uLow.value).lerp(WHITE, 0.55).lerp(uSun.value, 0.16);
+    screen(tmp2.copy(uLow.value).lerp(uTop.value, 0.24).lerp(high, 0.62), out);
+  }
+
+  update(mood: Mood, eye: THREE.Vector3): void {
+    this.mesh.position.x = eye.x;
     this.uniforms.uLow.value.copy(mood.skyLow);
-    this.uniforms.uShift.value = shift;
-    this.uniforms.uAspect.value = aspect;
+    this.uniforms.uTop.value.copy(mood.skyTop);
+    this.uniforms.uSun.value.copy(mood.sun);
+    this.uniforms.uEye.value.copy(eye);
   }
 }
 
@@ -411,13 +371,13 @@ export function drift(biome: Biome, pixelScale: { value: number }): THREE.Points
   geo.setAttribute('position', new THREE.BufferAttribute(position, 3));
   geo.setAttribute('tone', new THREE.BufferAttribute(tone, 3));
   geo.setAttribute('seed', new THREE.BufferAttribute(seed, 1));
-  const [fall, wind, size] = { leaves: [0.7, 0.5, 0.17], snow: [0.95, 0.35, 0.085], pollen: [-0.08, 0.18, 0.055], dust: [0.02, 1.3, 0.06] }[kind]!;
+  const [fall, wind, size] = { leaves: [0.55, 0.5, 0.1], snow: [0.8, 0.35, 0.05], pollen: [-0.05, 0.14, 0.028], dust: [0.02, 1, 0.032] }[kind]!;
   const points = new THREE.Points(
     geo,
     new THREE.ShaderMaterial({
       transparent: kind === 'pollen' || kind === 'dust',
       depthWrite: false,
-      uniforms: { uTime: world.uTime, uFocus: world.uFocus, uScale: pixelScale, uFade: { value: kind === 'dust' ? 0.5 : 0.85 } },
+      uniforms: { uTime: world.uTime, uFocus: world.uFocus, uScale: pixelScale, uFade: { value: kind === 'dust' ? 0.45 : 0.75 } },
       vertexShader: /* glsl */ `
         attribute vec3 tone; attribute float seed; uniform float uTime, uScale; uniform vec3 uFocus;
         varying vec3 vTone; varying float vSpin;

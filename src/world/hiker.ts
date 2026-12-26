@@ -6,103 +6,98 @@ import { drawn } from './toon.ts';
 
 export type Pose = 'walk' | 'stand' | 'sit' | 'cheer';
 
-const SKIN = '#ffc9a0';
-const JACKET = '#e5383b';
-const JACKET_DARK = '#c2272f';
-const TROUSERS = '#3c4f86';
-const BOOT = '#7a4a2e';
-const HAT = '#ffc629';
-const INKY = '#22304f';
-const HAIR = '#5b3423';
+const SKIN = '#dba884';
+const HAIR = '#40312e';
+const HAT = '#d99b3a';
+const HAT_CUFF = '#bd7f2c';
+const JACKET = '#c04a32';
+const JACKET_DARK = '#983726';
+const TROUSERS = '#3d4d5c';
+const BOOT = '#5c4334';
+const PACK = '#4a6a5c';
+const PACK_DARK = '#38544a';
+const ROLL = '#d8c39a';
+const INKY = '#1d2f38';
 
 /** Metros que avanza en un ciclo completo de dos pasos. */
 const STRIDE = 1.5;
-const HIP = 0.74;
+const HIP = 0.88;
+const THIGH = 0.41;
 
 const torsoGeo = () => new Sculpt()
-  .ball(0.3, JACKET, { at: [0, 0.3, 0], scale: [1, 1.16, 0.88] }, 18)
-  .tube(0.27, 0.285, 0.12, JACKET_DARK, { at: [0, 0.03, 0], scale: [1, 1, 0.9] }, 18)
-  .box([0.035, 0.42, 0.03], '#fff6e2', { at: [0, 0.3, 0.262], rot: [-0.04, 0, 0] })
-  .ring(0.155, 0.075, '#fff6e2', { at: [0, 0.6, 0.01], rot: [Math.PI / 2, 0, 0] })
-  .ball(0.08, '#fff6e2', { at: [0.1, 0.55, 0.2], scale: [0.8, 1.3, 0.6] }, 8)
+  .add(new THREE.LatheGeometry([
+    [0, -0.08], [0.2, -0.08], [0.215, 0.02], [0.2, 0.2], [0.215, 0.36], [0.19, 0.47], [0.1, 0.55], [0, 0.56],
+  ].map(([r, y]) => new THREE.Vector2(r, y)), 16), JACKET, { scale: [1, 1, 0.72] })
+  .tube(0.212, 0.222, 0.07, JACKET_DARK, { at: [0, -0.06, 0], scale: [1, 1, 0.74] }, 16)
+  .ring(0.085, 0.035, JACKET_DARK, { at: [0, 0.54, 0.005], rot: [Math.PI / 2, 0, 0] })
   // Tirantes de la mochila.
-  .ring(0.21, 0.035, '#2b7d73', { at: [0.16, 0.33, 0.02], rot: [0, Math.PI / 2, 0], scale: [1.25, 1.1, 1] })
-  .ring(0.21, 0.035, '#2b7d73', { at: [-0.16, 0.33, 0.02], rot: [0, Math.PI / 2, 0], scale: [1.25, 1.1, 1] })
+  .ring(0.17, 0.02, PACK_DARK, { at: [0.115, 0.3, 0.005], rot: [0, Math.PI / 2, 0], scale: [1, 1.3, 1] })
+  .ring(0.17, 0.02, PACK_DARK, { at: [-0.115, 0.3, 0.005], rot: [0, Math.PI / 2, 0], scale: [1, 1.3, 1] })
   .build();
 
 const packGeo = () => new Sculpt()
-  .soft([0.5, 0.58, 0.3], 0.12, '#2f9d8f', { at: [0, 0.33, 0], top: '#45bba9' })
-  .soft([0.52, 0.2, 0.34], 0.09, '#24857a', { at: [0, 0.59, 0] })
-  .soft([0.34, 0.25, 0.12], 0.05, '#24857a', { at: [0, 0.23, -0.17] })
-  .box([0.07, 0.07, 0.02], '#ffd23f', { at: [0, 0.49, -0.18] })
-  .tube(0.12, 0.12, 0.62, '#ff8a3d', { at: [0, 0.8, 0], rot: [0, 0, Math.PI / 2] }, 14)
-  .tube(0.125, 0.125, 0.05, INKY, { at: [0.18, 0.8, 0], rot: [0, 0, Math.PI / 2] }, 14)
-  .tube(0.125, 0.125, 0.05, INKY, { at: [-0.18, 0.8, 0], rot: [0, 0, Math.PI / 2] }, 14)
-  .tube(0.06, 0.055, 0.12, '#e8edf5', { at: [0.31, 0.2, 0] }, 10)
+  .soft([0.36, 0.52, 0.22], 0.09, PACK, { at: [0, 0.3, 0] })
+  .soft([0.37, 0.14, 0.25], 0.06, PACK_DARK, { at: [0, 0.52, 0] })
+  .soft([0.25, 0.2, 0.09], 0.04, PACK_DARK, { at: [0, 0.2, -0.13] })
+  .tube(0.075, 0.075, 0.44, ROLL, { at: [0, 0.66, 0], rot: [0, 0, Math.PI / 2] }, 12)
+  .tube(0.079, 0.079, 0.025, INKY, { at: [0.12, 0.66, 0], rot: [0, 0, Math.PI / 2] }, 12)
+  .tube(0.079, 0.079, 0.025, INKY, { at: [-0.12, 0.66, 0], rot: [0, 0, Math.PI / 2] }, 12)
+  .tube(0.038, 0.036, 0.16, '#c9ced0', { at: [0.215, 0.17, 0] }, 8)
   .build();
 
-/** Cabeza y gorro. Sin `face` sirve de silueta para el contorno. */
-const headGeo = (face: boolean) => {
+/** Cara de pocos trazos: a esta escala basta con dos puntos y el gorro. */
+const headGeo = () => {
   const s = new Sculpt()
-    .ball(0.33, SKIN, { at: [0, 0.3, 0], scale: [1.02, 0.95, 0.95] }, 22)
-    .ball(0.34, HAIR, { at: [0, 0.31, -0.045], scale: [1.02, 0.96, 0.95] }, 18);
-  for (const x of [-1, 1]) s.ball(0.075, SKIN, { at: [x * 0.335, 0.26, 0.02], scale: [0.55, 1, 0.9] }, 10);
-  if (face) {
-    s.ball(0.05, '#ffab7d', { at: [0, 0.255, 0.325], scale: [1.05, 0.85, 0.9] }, 10);
-    for (const x of [-1, 1]) {
-      s.ball(0.05, INKY, { at: [x * 0.125, 0.305, 0.287], scale: [0.8, 1.25, 0.5] }, 12);
-      s.ball(0.017, '#ffffff', { at: [x * 0.125 + 0.016, 0.332, 0.312] }, 6);
-      s.ball(0.052, '#ff9d86', { at: [x * 0.205, 0.215, 0.243], scale: [1.1, 0.72, 0.4], rot: [0, x * 0.65, 0] }, 10);
-      s.pill(0.011, 0.045, HAIR, { at: [x * 0.13, 0.392, 0.296], rot: [0.3, 0, Math.PI / 2 - x * 0.16] });
-    }
-    // Media luna: una sonrisa ancha y fina.
-    s.ring(0.062, 0.011, '#8f3a33', { at: [0, 0.2, 0.303], rot: [0.16, 0, Math.PI + 0.35] }, Math.PI - 0.7);
+    .tube(0.06, 0.065, 0.12, SKIN, { at: [0, -0.02, 0] }, 10)
+    .ball(0.158, SKIN, { at: [0, 0.15, 0.005], scale: [0.94, 1.06, 0.98] }, 18)
+    .ball(0.163, HAIR, { at: [0, 0.158, -0.028], scale: [0.98, 1.02, 0.94] }, 16)
+    .ball(0.022, SKIN, { at: [0, 0.135, 0.163], scale: [0.9, 1.1, 1] }, 8);
+  for (const x of [-1, 1]) {
+    s.ball(0.014, INKY, { at: [x * 0.055, 0.165, 0.147], scale: [1, 1.35, 0.6] }, 8);
+    s.ball(0.03, SKIN, { at: [x * 0.155, 0.14, -0.005], scale: [0.5, 1, 0.8] }, 8);
   }
-  // Gorro con borla.
-  s.add(new THREE.SphereGeometry(0.365, 22, 10, 0, TAU, 0, Math.PI / 2), HAT, { at: [0, 0.38, -0.02], scale: [1, 0.98, 0.98], rot: [-0.12, 0, 0] });
-  s.ring(0.345, 0.062, '#fff6e2', { at: [0, 0.395, -0.02], rot: [Math.PI / 2 - 0.12, 0, 0] });
-  s.ball(0.1, '#fff6e2', { at: [0, 0.77, -0.06] }, 10);
+  s.add(new THREE.SphereGeometry(0.178, 18, 9, 0, TAU, 0, Math.PI / 2), HAT, { at: [0, 0.2, -0.014], scale: [1, 1.02, 1], rot: [-0.16, 0, 0] });
+  s.ring(0.163, 0.026, HAT_CUFF, { at: [0, 0.205, -0.012], rot: [Math.PI / 2 - 0.16, 0, 0], scale: [1, 1, 1.35] });
   return s.build();
 };
 
-const upperArmGeo = () => new Sculpt().pill(0.088, 0.17, JACKET, { at: [0, -0.1, 0] }).build();
+const upperArmGeo = () => new Sculpt().pill(0.062, 0.2, JACKET, { at: [0, -0.12, 0] }).build();
 const foreArmGeo = () => new Sculpt()
-  .pill(0.08, 0.14, JACKET, { at: [0, -0.08, 0] })
-  .tube(0.088, 0.088, 0.05, JACKET_DARK, { at: [0, -0.18, 0] }, 12)
-  .ball(0.088, SKIN, { at: [0, -0.26, 0] }, 12)
+  .pill(0.054, 0.17, JACKET, { at: [0, -0.1, 0] })
+  .tube(0.057, 0.057, 0.035, JACKET_DARK, { at: [0, -0.2, 0] }, 10)
+  .ball(0.05, SKIN, { at: [0, -0.255, 0.004], scale: [0.85, 1.2, 0.9] }, 10)
   .build();
-const thighGeo = () => new Sculpt().pill(0.115, 0.2, TROUSERS, { at: [0, -0.15, 0] }).build();
+const thighGeo = () => new Sculpt().pill(0.083, 0.3, TROUSERS, { at: [0, -0.19, 0] }).build();
 const shinGeo = () => new Sculpt()
-  .pill(0.095, 0.16, TROUSERS, { at: [0, -0.1, 0] })
-  .tube(0.1, 0.1, 0.07, '#fff6e2', { at: [0, -0.215, 0] }, 12)
-  .tube(0.105, 0.11, 0.13, BOOT, { at: [0, -0.28, 0] }, 12)
-  .soft([0.19, 0.14, 0.33], 0.06, BOOT, { at: [0, -0.335, 0.06], top: '#9a6440' })
-  .soft([0.2, 0.05, 0.35], 0.02, INKY, { at: [0, -0.4, 0.06] })
+  .pill(0.066, 0.24, TROUSERS, { at: [0, -0.14, 0] })
+  .tube(0.07, 0.07, 0.05, '#cfc6b4', { at: [0, -0.3, 0] }, 10)
+  .tube(0.072, 0.078, 0.1, BOOT, { at: [0, -0.36, 0] }, 10)
+  .soft([0.125, 0.1, 0.25], 0.045, BOOT, { at: [0, -0.405, 0.045] })
+  .soft([0.13, 0.03, 0.26], 0.012, INKY, { at: [0, -0.452, 0.045] })
   .build();
 const poleGeo = () => new Sculpt()
-  .tube(0.016, 0.014, 1.02, '#dfe6f2', { at: [0, -0.36, 0] }, 7)
-  .tube(0.026, 0.026, 0.17, INKY, { at: [0, 0.07, 0] }, 8)
-  .tube(0.045, 0.045, 0.015, INKY, { at: [0, -0.8, 0] }, 10)
+  .tube(0.009, 0.008, 1.12, '#c9ced0', { at: [0, -0.4, 0] }, 6)
+  .tube(0.016, 0.016, 0.15, INKY, { at: [0, 0.08, 0] }, 7)
+  .tube(0.026, 0.026, 0.01, INKY, { at: [0, -0.88, 0] }, 9)
   .build();
 const mugGeo = () => new Sculpt()
-  .tube(0.07, 0.06, 0.13, '#4aa3df', { at: [0, 0, 0] }, 12)
-  .tube(0.058, 0.058, 0.01, '#7a4a2e', { at: [0, 0.063, 0] }, 12)
-  .ring(0.04, 0.012, '#4aa3df', { at: [0.085, 0, 0] })
+  .tube(0.042, 0.038, 0.085, '#e8e2d2', { at: [0, 0, 0] }, 12)
+  .tube(0.036, 0.036, 0.008, '#4a352b', { at: [0, 0.04, 0] }, 12)
+  .ring(0.024, 0.007, '#e8e2d2', { at: [0.052, 0, 0] })
   .build();
+
+const PACKED = [0, -0.02, -0.26] as const;
 
 let shared: ReturnType<typeof makeGeometries> | undefined;
 const makeGeometries = () => ({
-  torso: torsoGeo(), pack: packGeo(), head: headGeo(true), headShape: headGeo(false), upperArm: upperArmGeo(), foreArm: foreArmGeo(),
+  torso: torsoGeo(), pack: packGeo(), head: headGeo(), upperArm: upperArmGeo(), foreArm: foreArmGeo(),
   thigh: thighGeo(), shin: shinGeo(), pole: poleGeo(), mug: mugGeo(),
 });
 
-const joint = (
-  parent: THREE.Object3D, x: number, y: number, z: number,
-  geo?: THREE.BufferGeometry, width?: number, silhouette?: THREE.BufferGeometry,
-) => {
+const joint = (parent: THREE.Object3D, x: number, y: number, z: number, geo?: THREE.BufferGeometry) => {
   const group = new THREE.Group();
   group.position.set(x, y, z);
-  if (geo) group.add(drawn(geo, width, 0, silhouette));
+  if (geo) group.add(drawn(geo));
   parent.add(group);
   return group;
 };
@@ -124,29 +119,29 @@ export class Hiker {
   /** Altura del asiento respecto al suelo. */
   seatHeight = 0.48;
 
-  constructor(width = 0.02) {
+  constructor() {
     const g = (shared ??= makeGeometries());
     this.body = joint(this.root, 0, HIP, 0);
-    this.torso = joint(this.body, 0, 0, 0, g.torso, width);
-    this.head = joint(this.torso, 0, 0.62, 0, g.head, width, g.headShape);
+    this.torso = joint(this.body, 0, 0.04, 0, g.torso);
+    this.head = joint(this.torso, 0, 0.6, 0.01, g.head);
     this.arms = [1, -1].map((side) => {
-      const upper = joint(this.torso, side * 0.31, 0.49, 0, g.upperArm, width);
-      return { upper, fore: joint(upper, 0, -0.23, 0, g.foreArm, width) };
+      const upper = joint(this.torso, side * 0.235, 0.46, 0, g.upperArm);
+      return { upper, fore: joint(upper, 0, -0.27, 0, g.foreArm) };
     });
     this.legs = [1, -1].map((side) => {
-      const thigh = joint(this.body, side * 0.14, 0, 0, g.thigh, width);
-      return { thigh, shin: joint(thigh, 0, -0.33, 0, g.shin, width) };
+      const thigh = joint(this.body, side * 0.095, 0, 0, g.thigh);
+      return { thigh, shin: joint(thigh, 0, -THIGH, 0, g.shin) };
     });
-    this.pack = joint(this.torso, 0, 0.02, -0.38, g.pack, width);
-    this.pole = joint(this.arms[1]!.fore, 0, -0.27, 0.02, g.pole, width * 0.7);
-    this.mug = joint(this.arms[0]!.fore, 0, -0.3, 0.08, g.mug, width * 0.7);
+    this.pack = joint(this.torso, ...PACKED, g.pack);
+    this.pole = joint(this.arms[1]!.fore, 0, -0.26, 0.015, g.pole);
+    this.mug = joint(this.arms[0]!.fore, 0, -0.28, 0.055, g.mug);
   }
 
   /** Lleva la mochila puesta o la deja en `ground`, en coordenadas de su padre. */
   carry(on: boolean, ground?: { parent: THREE.Object3D; position: THREE.Vector3; yaw: number }): void {
     if (on && this.pack.parent !== this.torso) {
       this.torso.add(this.pack);
-      this.pack.position.set(0, 0.02, -0.38);
+      this.pack.position.set(...PACKED);
       this.pack.rotation.set(0, 0, 0);
     } else if (!on && ground) {
       if (this.pack.parent !== ground.parent) ground.parent.add(this.pack);
@@ -178,7 +173,7 @@ export class Hiker {
     const mix = (walk: number, stand: number, sit: number, cheer: number) =>
       walk * w.walk + stand * w.stand + sit * w.sit + cheer * w.cheer;
 
-    this.body.position.y = mix(HIP - 0.035 + Math.cos(p * 2) * 0.03, HIP, this.seatHeight + 0.08, HIP + hop * 0.3);
+    this.body.position.y = mix(HIP - 0.035 + Math.cos(p * 2) * 0.03, HIP, this.seatHeight + 0.07, HIP + hop * 0.2);
     this.body.rotation.x = mix(0.07, 0, -0.06, 0);
     this.body.rotation.y = mix(sin * 0.09, 0, 0, Math.sin(t * 2.7) * 0.25);
     this.body.rotation.z = mix(Math.cos(p) * 0.025, 0, 0, 0);
@@ -193,9 +188,9 @@ export class Hiker {
       const s = i === 0 ? sin : -sin;
       const swing = Math.max(0, i === 0 ? Math.cos(p) : -Math.cos(p));
       const kick = i === 0 ? hop : 1 - hop;
-      thigh.rotation.x = mix(-s * 0.56 - swing * 0.18, 0, -1.42, -hop * 0.25 * kick);
+      thigh.rotation.x = mix(-s * 0.46 - swing * 0.16, 0, -1.42, -hop * 0.25 * kick);
       thigh.rotation.z = mix(0, (i ? -1 : 1) * 0.05, (i ? -1 : 1) * 0.12, (i ? -1 : 1) * 0.12);
-      shin.rotation.x = mix(0.1 + swing * 0.95, 0.02, 1.3, hop * 0.7 * kick);
+      shin.rotation.x = mix(0.08 + swing * 0.82, 0.02, 1.36, hop * 0.7 * kick);
     });
 
     const [left, right] = this.arms as [{ upper: THREE.Group; fore: THREE.Group }, { upper: THREE.Group; fore: THREE.Group }];

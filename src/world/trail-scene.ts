@@ -12,7 +12,7 @@ import type { Pose } from './hiker.ts';
 import { signboard } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
 import { angleDelta, clamp, damp, dampAngle, lerp, rng, smooth, TAU } from './math.ts';
-import { BLAZE_COLOR, propGeometry, SWAY, TINT_FROM } from './props.ts';
+import { BLAZE_COLOR, propGeometry, SWAY, TINT_FROM, TURF } from './props.ts';
 import { drawn, flat, Stamps, world } from './toon.ts';
 import { CHUNK, GroundChunk, groundMaterial, tone, Trail, waterMaterial } from './terrain.ts';
 import type { Halt } from './terrain.ts';
@@ -20,7 +20,10 @@ import type { Halt } from './terrain.ts';
 const BEHIND = 3;
 const AHEAD = 6;
 const SLOTS = BEHIND + AHEAD + 1;
-const BEND = 0.00145;
+const SHADOW_REACH = 25;
+const BEND = 0.0009;
+/** El sol queda de lado y algo por delante, para que la luz dibuje el relieve. */
+const SUN_SIDE = 1.25;
 /** Cada cuántos metros se recoloca el origen para no perder precisión. */
 const REBASE = 360;
 
@@ -50,12 +53,26 @@ interface HaltView {
 
 /** Encuadres mientras se camina: ángulo desde la espalda, altura y distancia. */
 const SHOTS: readonly (readonly [angle: number, pitch: number, dist: number])[] = [
-  [0.42, 0.24, 7.4],
-  [1.42, 0.17, 7.4],
-  [2.45, 0.14, 6.6],
-  [0.85, 0.44, 11],
+  [0.3, 0.055, 14],
+  [1.15, 0.05, 16],
+  [0.55, 0.17, 24],
+  [2.5, 0.045, 13],
 ];
-const SHOT_SECONDS = 38;
+const SHOT_SECONDS = 55;
+
+let hazeMap: THREE.CanvasTexture | undefined;
+/** Mancha redonda y difusa para el humo. */
+function haze(): THREE.CanvasTexture {
+  if (hazeMap) return hazeMap;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 64;
+  const c = canvas.getContext('2d')!;
+  const fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [at, alpha] of [[0, 1], [0.35, 0.62], [0.7, 0.16], [1, 0]] as const) fade.addColorStop(at, `rgb(255 255 255 / ${alpha})`);
+  c.fillStyle = fade;
+  c.fillRect(0, 0, 64, 64);
+  return (hazeMap = new THREE.CanvasTexture(canvas));
+}
 
 export class TrailScene {
   readonly scene = new THREE.Scene();
@@ -99,20 +116,20 @@ export class TrailScene {
     this.route = route;
     const biome = BIOMES[route.id];
     this.trail = new Trail(route, biome);
-    this.fog = new THREE.Fog('#ffffff', 34, 118);
+    this.fog = new THREE.Fog('#ffffff', 22, 150);
     this.scene.fog = this.fog;
-    this.sky = new Sky(11, biome.camSide * 1.72);
-    this.far = new FarLand(biome, route.id.length * 13 + 3);
+    this.sky = new Sky(biome.camSide * SUN_SIDE);
+    this.far = new FarLand(biome.far, route.id.length * 13 + 3, biome.camSide);
     this.birds = biome.birds ? new Birds(biome.birds) : null;
     this.drift = drift(biome, this.pixelScale);
     this.ground = groundMaterial(biome);
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.camera.near = 1;
     this.sun.shadow.camera.far = 90;
-    this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -17;
-    this.sun.shadow.camera.right = this.sun.shadow.camera.top = 17;
+    this.sun.shadow.camera.left = this.sun.shadow.camera.bottom = -SHADOW_REACH;
+    this.sun.shadow.camera.right = this.sun.shadow.camera.top = SHADOW_REACH;
     this.sun.shadow.normalBias = 0.05;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.radius = 2;
@@ -128,14 +145,14 @@ export class TrailScene {
     }
     for (const rule of biome.scatter) {
       const stamps = new Stamps(propGeometry(rule.prop, route.blaze), rule.count * SLOTS, {
-        width: OUTLINE_FREE.has(rule.prop) ? 0 : rule.tall ? 0.034 : 0.022,
         sway: SWAY[rule.prop] ?? 0,
         tinted: true,
         tintFrom: TINT_FROM[rule.prop] ?? 0,
-        shadow: !OUTLINE_FREE.has(rule.prop),
+        shadow: !TURF.has(rule.prop) && rule.prop !== 'flor',
+        side: TURF.has(rule.prop) ? THREE.DoubleSide : THREE.FrontSide,
       });
       this.layers.push({ rule, stamps });
-      this.scene.add(stamps.group);
+      this.scene.add(stamps.mesh);
     }
 
     this.halts = this.trail.halts.map((halt) => this.buildHalt(halt));
@@ -173,7 +190,7 @@ export class TrailScene {
   private buildHalt(halt: Halt): HaltView {
     const { mark } = halt;
     const group = new THREE.Group();
-    group.add(drawn(mark.body, 0.026));
+    group.add(drawn(mark.body));
     const turn = halt.side > 0 ? 0 : Math.PI;
     group.rotation.y = turn;
     const at = new THREE.Vector3(this.trail.cx(halt.s), this.trail.level(halt.s), -halt.s);
@@ -195,16 +212,17 @@ export class TrailScene {
     }
     const smokeAt = mark.smoke ?? (mark.fire ? [mark.fire[0], mark.fire[1] + 1.3, mark.fire[2]] : null);
     if (smokeAt) {
-      const size = mark.smoke ? 0.32 : 0.11;
-      const puffs = Array.from({ length: 6 }, () => {
-        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 2), flat('#eef3fa'));
+      const size = mark.smoke ? 1.5 : 0.8;
+      const puffs = Array.from({ length: 11 }, () => {
+        const puff = new THREE.Sprite(new THREE.SpriteMaterial({ map: haze(), color: '#e9e6dd', depthWrite: false, transparent: true }));
         group.add(puff);
         return puff;
       });
       moves.push((t) => puffs.forEach((puff, i) => {
-        const life = (t * 0.17 + i / puffs.length) % 1;
-        puff.position.set(smokeAt[0] + Math.sin(life * 5 + i) * 0.25 * life, smokeAt[1] + life * 3.4, smokeAt[2] + life * 0.9);
-        puff.scale.setScalar(Math.max(0.001, size * Math.sin(Math.PI * Math.min(1, life * 1.05)) * (0.6 + life)));
+        const life = (t * 0.09 + i / puffs.length) % 1;
+        puff.position.set(smokeAt[0] + Math.sin(life * 4 - t * 0.3) * 0.5 * life, smokeAt[1] + life * 3.6, smokeAt[2] + life * life * 1.6);
+        puff.scale.setScalar(size * (0.3 + life));
+        puff.material.opacity = Math.min(1, life * 8) * (1 - life) ** 1.4 * 0.5;
       }));
     }
     if (mark.flag) {
@@ -266,7 +284,8 @@ export class TrailScene {
         const side = rule.side ?? sign;
         const near = rule.tall && side === biome.camSide ? Math.max(rule.from, 13) : rule.from;
         const u = side * (near + (Math.max(rule.to, near) - near) * random() ** 1.6);
-        const size = lerp(rule.size[0], rule.size[1], random());
+        // Lo grande, lejos del camino: cerca taparía la vista.
+        const size = lerp(rule.size[0], rule.size[1], random()) * (rule.tall ? 1 : lerp(0.55, 1, smooth(3, 10, Math.abs(u))));
         const spin = random() * TAU;
         const shade = 0.93 + random() * 0.12;
         const tint = rule.tints ? rule.tints[Math.floor(random() * rule.tints.length)]! : '#ffffff';
@@ -296,9 +315,9 @@ export class TrailScene {
     const ds = Math.abs(s - halt.s);
     const x = u * halt.side;
     if (halt.mark.basin && Math.hypot(x - halt.mark.basin.x, ds) < halt.mark.basin.r + (rule.tall ? 3 : 1)) return false;
-    if (x > 0 && ds < (rule.tall ? 13 : 8.5) && x < (rule.tall ? 17 : 12.5)) return rule.prop === 'hierba' && x > 2 && ds > 3;
+    if (x > 0 && ds < (rule.tall ? 13 : 8.5) && x < (rule.tall ? 17 : 12.5)) return TURF.has(rule.prop) && x > 2 && ds > 3;
     if (halt.scenic && rule.tall && x > 0 && ds < 34 && x < 42) return false;
-    if (ds < 14 && halt.mark.view.dist > 10 && Math.abs(u) < 15 && rule.prop !== 'hierba') return false;
+    if (ds < 14 && halt.mark.view.dist > 10 && Math.abs(u) < 15 && !TURF.has(rule.prop)) return false;
     if (rule.tall && x < 0 && ds < 10 && x > -16) return false;
     // El panel de la salida.
     if (s > 3 && s < 11 && u * -trail.biome.camSide > 1.4 && Math.abs(u) < 5) return false;
@@ -338,7 +357,7 @@ export class TrailScene {
     const aspect = width / height;
     this.portrait = aspect < 0.8;
     this.camera.aspect = aspect;
-    this.camera.fov = this.portrait ? 50 : 40;
+    this.camera.fov = this.portrait ? 38 : 27;
     // El panel inferior tapa parte de la escena: se sube el centro para compensar.
     this.camera.setViewOffset(width, height, 0, inset / 2, width, height);
     this.camera.updateProjectionMatrix();
@@ -436,8 +455,12 @@ export class TrailScene {
     this.frameCamera(dt, elapsed / 1000, face, resthalt?.halt.mark ?? null, resthalt, pose === 'cheer');
     world.uFocus.value.copy(hiker.root.position);
     world.uBend.value = trail.biome.bend ?? BEND;
-    this.sky.update(this.mood, this.camera, time);
-    this.far.update(this.mood, this.camera, s * 0.00006);
+    this.mood.ink();
+    world.uMistTop.value = -1e4;
+    world.uEye.value.copy(this.camera.position);
+    world.uClear.value = 1;
+    this.sky.update(this.mood, this.camera);
+    this.far.update(this.mood, this.camera, this.sky.sunDirection, s * 0.00006);
     this.birds?.update(time, hiker.root.position);
     if (this.sea) this.sea.position.set(hiker.root.position.x + 60, trail.biome.sea!.level - this.origin.y, hiker.root.position.z);
     this.fresh = false;
@@ -492,7 +515,7 @@ export class TrailScene {
     for (const water of this.waters) water.uniforms.uSunlit!.value = lerp(1, 0.45, mood.stars);
 
     // La sombra avanza de texel en texel para que los bordes no tiemblen.
-    const texel = 34 / this.sun.shadow.mapSize.x;
+    const texel = (SHADOW_REACH * 2) / this.sun.shadow.mapSize.x;
     const dir = this.sky.sunDirection;
     const eye = this.hiker.root.position;
     right.set(0, 1, 0).cross(dir).normalize();
@@ -509,19 +532,20 @@ export class TrailScene {
     let yaw: number;
     let pitch: number;
     let dist: number;
-    let lift = 1.05;
+    // Se mira por encima del senderista: queda abajo, pequeño, con el paisaje delante.
+    let lift = 0;
     let tx = this.feet.x;
     let tz = this.feet.z;
     if (mark && view) {
       const { seat } = mark;
       yaw = -Math.PI / 2 + mark.view.yaw + view.turn + Math.sin(clock * 0.06) * 0.22;
-      pitch = mark.view.pitch;
-      dist = mark.view.dist;
+      pitch = mark.view.pitch * 0.62;
+      dist = 5 + mark.view.dist * 1.35;
       const focus = local(view, seat.x * 0.75 + 1.4, seat.z * 0.6, position);
       tx = focus.x;
       tz = focus.z;
-      lift = mark.view.lift ?? 0.9 + mark.view.dist * 0.09;
-      if (cheering && dist < 9) {
+      lift = (mark.view.lift ?? 0.9 + mark.view.dist * 0.09) + dist * (this.portrait ? 0.08 : 0.05);
+      if (cheering && dist < 18) {
         dist *= 0.86;
         tx = lerp(tx, this.feet.x, 0.6);
         tz = lerp(tz, this.feet.z, 0.6);
@@ -534,10 +558,11 @@ export class TrailScene {
       const a = SHOTS[i % SHOTS.length]!;
       const b = SHOTS[(i + 1) % SHOTS.length]!;
       yaw = face + Math.PI + side * (lerp(a[0], b[0], f) + Math.sin(clock * 0.09) * 0.08);
-      pitch = lerp(a[1], b[1], f);
+      pitch = lerp(a[1], b[1], f) + (trail.biome.overlook ?? 0);
       dist = lerp(a[2], b[2], f);
+      lift = 1 + dist * (this.portrait ? 0.13 : 0.085);
     }
-    if (this.portrait) dist *= mark ? 1.34 : 1.16;
+    if (this.portrait) dist *= mark ? 1.12 : 1.3;
 
     // La persona puede girar la cámara; al rato vuelve sola a su sitio.
     orbit.idle += dt;
@@ -581,9 +606,7 @@ export class TrailScene {
   dispose(): void {
     for (const { chunk } of this.chunks) chunk.dispose();
     for (const { stamps } of this.layers) {
-      stamps.group.traverse((o) => {
-        if (o instanceof THREE.InstancedMesh) o.dispose();
-      });
+      stamps.mesh.dispose();
     }
     this.ground.material.dispose();
     this.far.dispose();
@@ -594,8 +617,6 @@ export class TrailScene {
   }
 }
 
-/** Lo más menudo va sin contorno: a esa escala el trazo se lo come. */
-const OUTLINE_FREE = new Set(['hierba', 'flor', 'arbustoSeco']);
 const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
 const matrix = new THREE.Matrix4();
 const position = new THREE.Vector3();

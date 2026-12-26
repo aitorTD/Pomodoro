@@ -7,6 +7,9 @@ import type { ErrorResponse, Field, Hike, SessionResponse, SyncResponse, User } 
 import type { RouteId } from '../../shared/routes.ts';
 import { load, save } from './storage.ts';
 
+/** Con `VITE_SIN_CUENTAS=1` se compila una versión sin servidor: las medallas viven en el dispositivo. */
+export const accounts = import.meta.env.VITE_SIN_CUENTAS !== '1';
+
 export class ApiError extends Error {
   readonly field: Field | undefined;
   readonly status: number;
@@ -97,6 +100,7 @@ export async function logout(): Promise<void> {
 
 /** Comprueba la sesión al arrancar. Sin conexión se sigue con lo guardado. */
 export async function restore(): Promise<void> {
+  if (!accounts) return;
   try {
     const session = await call<SessionResponse>('/api/session');
     if (session.user) open(session);
