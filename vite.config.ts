@@ -4,15 +4,15 @@ import { getRequestListener } from '@hono/node-server';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import { createApp } from './server/app.ts';
-import { openDb } from './server/db.ts';
+import { openLocal } from './server/db.ts';
 
 /** En desarrollo la API vive dentro del propio Vite: un solo comando, un solo puerto. */
 function api(): Plugin {
   return {
     name: 'pomontana-api',
     apply: 'serve',
-    configureServer(server) {
-      const app = createApp({ db: openDb(resolve('data', 'desarrollo.db')) });
+    async configureServer(server) {
+      const app = createApp({ db: await openLocal(resolve('data', 'desarrollo.db')) });
       const listener = getRequestListener(app.fetch, { overrideGlobalObjects: false });
       server.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/api/')) void listener(req, res);

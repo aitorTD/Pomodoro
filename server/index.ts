@@ -7,7 +7,8 @@ import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { Hono } from 'hono';
 import { createApp } from './app.ts';
-import { openDb } from './db.ts';
+import { openLocal } from './db.ts';
+import { CSP } from './headers.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = resolve(root, 'dist');
@@ -18,24 +19,10 @@ if (!existsSync(resolve(dist, 'index.html'))) {
   process.exit(1);
 }
 
-const db = openDb(resolve(process.env.DATA_DIR ?? resolve(root, 'data'), 'pomontana.db'));
+const db = await openLocal(resolve(process.env.DATA_DIR ?? resolve(root, 'data'), 'pomontana.db'));
 const server = new Hono();
 
-server.use(
-  secureHeaders({
-    contentSecurityPolicy: {
-      defaultSrc: ["'self'"],
-      scriptSrc: ["'self'"],
-      // Las animaciones escriben estilos en línea.
-      styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", 'data:', 'blob:'],
-      workerSrc: ["'self'", 'blob:'],
-      objectSrc: ["'none'"],
-      baseUri: ["'self'"],
-      frameAncestors: ["'none'"],
-    },
-  }),
-);
+server.use(secureHeaders({ contentSecurityPolicy: CSP }));
 server.use(compress());
 server.route('/', createApp({ db, trustProxy: process.env.TRUST_PROXY === '1' }));
 

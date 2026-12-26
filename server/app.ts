@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
@@ -9,6 +8,7 @@ import type { ErrorResponse, Field, Hike, SessionResponse, SyncResponse, User } 
 import { isRouteId, ROUTE_BY_ID } from '../shared/routes.ts';
 import { timelineOf } from '../shared/timeline.ts';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from './auth.ts';
+import type { Db } from './db.ts';
 
 const COOKIE = 'pomontana';
 const SESSION_MS = 180 * 24 * 60 * 60 * 1000;
@@ -18,35 +18,21 @@ const MAX_HIKES_PER_SYNC = 500;
 const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 export interface AppOptions {
-  db: DatabaseSync;
+  db: Db;
   /** Fiarse de X-Forwarded-For. Solo detrás de un proxy propio. */
   trustProxy?: boolean;
 }
 
 export function createApp({ db, trustProxy = false }: AppOptions): Hono {
   const app = new Hono();
-  const attemptsByAccount = new RateLimiter(8, WINDOW_MS);
-  const attemptsByIp = new RateLimiter(40, WINDOW_MS);
+  const attemptsByAccount = new RateLimiter(db, 'cuenta', 8, WINDOW_MS);
+  const attemptsByIp = new RateLimiter(db, 'ip', 40, WINDOW_MS);
   // Se compara contra este hash cuando el correo no existe, para que la
   // respuesta tarde lo mismo y no delate qué correos tienen cuenta.
   const decoy = hashPassword('no hay nadie en casa');
 
-  const sql = {
-    userByEmail: db.prepare('SELECT id, name, email, password_hash FROM users WHERE email = ?'),
-    insertUser: db.prepare('INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)'),
-    userByToken: db.prepare(`
-      SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?`),
-    insertSession: db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)'),
-    deleteSession: db.prepare('DELETE FROM sessions WHERE token_hash = ?'),
-    purgeSessions: db.prepare('DELETE FROM sessions WHERE expires_at <= ?'),
-    hikes: db.prepare(`
-      SELECT id, route_id AS routeId, started_at AS startedAt, finished_at AS finishedAt
-      FROM hikes WHERE user_id = ? ORDER BY finished_at`),
-    insertHike: db.prepare(`
-      INSERT INTO hikes (user_id, id, route_id, started_at, finished_at) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT DO NOTHING`),
-  };
+  const findByEmail = (email: string) =>
+    db.get<User & { password_hash: string }>('SELECT id, name, email, password_hash FROM users WHERE email = ?', email);
 
   const fail = (c: Context, status: 400 | 401 | 409 | 415 | 429, error: string, field?: Field) =>
     c.json<ErrorResponse>({ error, ...(field && { field }) }, status);
@@ -63,21 +49,32 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     }
   };
 
-  const currentUser = (c: Context): User | null => {
+  const currentUser = async (c: Context): Promise<User | null> => {
     const token = getCookie(c, COOKIE);
     if (!token) return null;
-    const row = sql.userByToken.get(hashToken(token), Date.now()) as unknown as User | undefined;
+    const row = await db.get<User>(
+      `SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ? AND s.expires_at > ?`,
+      hashToken(token),
+      Date.now(),
+    );
     return row ? { id: row.id, name: row.name, email: row.email } : null;
   };
 
-  const hikesOf = (userId: number): Hike[] =>
-    (sql.hikes.all(userId) as unknown as Hike[]).map((h) => ({ ...h }));
+  const hikesOf = (userId: number): Promise<Hike[]> =>
+    db.all<Hike>(
+      `SELECT id, route_id AS routeId, started_at AS startedAt, finished_at AS finishedAt
+       FROM hikes WHERE user_id = ? ORDER BY finished_at`,
+      userId,
+    );
 
-  const openSession = (c: Context, userId: number): void => {
+  const openSession = async (c: Context, userId: number): Promise<void> => {
     const { token, hash } = newToken();
     const now = Date.now();
-    sql.purgeSessions.run(now);
-    sql.insertSession.run(hash, userId, now + SESSION_MS);
+    await db.batch([
+      { sql: 'DELETE FROM sessions WHERE expires_at <= ?', args: [now] },
+      { sql: 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', args: [hash, userId, now + SESSION_MS] },
+    ]);
     const https = new URL(c.req.url).protocol === 'https:' || c.req.header('x-forwarded-proto') === 'https';
     setCookie(c, COOKIE, token, {
       httpOnly: true,
@@ -105,14 +102,14 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     c.header('Cache-Control', 'no-store');
   });
 
-  app.get('/api/session', (c) => {
-    const user = currentUser(c);
-    return c.json<SessionResponse>({ user, hikes: user ? hikesOf(user.id) : [] });
+  app.get('/api/session', async (c) => {
+    const user = await currentUser(c);
+    return c.json<SessionResponse>({ user, hikes: user ? await hikesOf(user.id) : [] });
   });
 
   app.post('/api/register', async (c) => {
     const ip = `alta:${clientIp(c)}`;
-    if (attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Espera unos minutos y prueba otra vez.');
+    if (await attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Espera unos minutos y prueba otra vez.');
     const data = await body(c);
     const name = text(data.name);
     const email = text(data.email).toLowerCase();
@@ -125,19 +122,19 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     if (password.length < 8) return fail(c, 400, 'La contraseña necesita 8 caracteres o más.', 'password');
     if (password.length > 200) return fail(c, 400, 'La contraseña puede tener 200 caracteres como máximo.', 'password');
 
-    attemptsByIp.add(ip);
+    await attemptsByIp.add(ip);
     const taken = () => fail(c, 409, 'Ya hay una cuenta con ese correo. Prueba a entrar.', 'email');
-    if (sql.userByEmail.get(email)) return taken();
+    if (await findByEmail(email)) return taken();
     const hash = await hashPassword(password);
     let id: number;
     try {
-      id = Number(sql.insertUser.run(email, name, hash, Date.now()).lastInsertRowid);
+      id = await db.run('INSERT INTO users (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)', email, name, hash, Date.now());
     } catch (err) {
       // Dos altas simultáneas con el mismo correo: gana la primera.
-      if (sql.userByEmail.get(email)) return taken();
+      if (await findByEmail(email)) return taken();
       throw err;
     }
-    openSession(c, id);
+    await openSession(c, id);
     return c.json<SessionResponse>({ user: { id, name, email }, hikes: [] }, 201);
   });
 
@@ -150,33 +147,33 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
 
     const ip = clientIp(c);
     const account = `${ip}|${email}`;
-    if (attemptsByAccount.blocked(account) || attemptsByIp.blocked(ip)) {
+    if ((await attemptsByAccount.blocked(account)) || (await attemptsByIp.blocked(ip))) {
       return fail(c, 429, 'Demasiados intentos. Espera unos minutos y prueba otra vez.');
     }
-    const row = sql.userByEmail.get(email) as unknown as (User & { password_hash: string }) | undefined;
+    const row = await findByEmail(email);
     const ok = await verifyPassword(password, row?.password_hash ?? (await decoy));
     if (!row || !ok) {
-      attemptsByAccount.add(account);
-      attemptsByIp.add(ip);
+      await attemptsByAccount.add(account);
+      await attemptsByIp.add(ip);
       return fail(c, 401, 'El correo o la contraseña no coinciden.', 'password');
     }
-    attemptsByAccount.clear(account);
-    openSession(c, row.id);
+    await attemptsByAccount.clear(account);
+    await openSession(c, row.id);
     return c.json<SessionResponse>({
       user: { id: row.id, name: row.name, email: row.email },
-      hikes: hikesOf(row.id),
+      hikes: await hikesOf(row.id),
     });
   });
 
-  app.post('/api/logout', (c) => {
+  app.post('/api/logout', async (c) => {
     const token = getCookie(c, COOKIE);
-    if (token) sql.deleteSession.run(hashToken(token));
+    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', hashToken(token));
     deleteCookie(c, COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
 
   app.post('/api/hikes', async (c) => {
-    const user = currentUser(c);
+    const user = await currentUser(c);
     if (!user) return fail(c, 401, 'Tu sesión ha caducado. Entra de nuevo para guardar tus rutas.');
     const { hikes } = await body(c);
     if (!Array.isArray(hikes) || hikes.length > MAX_HIKES_PER_SYNC) {
@@ -184,19 +181,19 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     }
     const rejected: string[] = [];
     const latest = Date.now() + CLOCK_SKEW_MS;
-    db.exec('BEGIN');
-    try {
-      for (const item of hikes) {
-        const hike = parseHike(item, latest);
-        if (hike) sql.insertHike.run(user.id, hike.id, hike.routeId, hike.startedAt, hike.finishedAt);
-        else rejected.push(String((item as Partial<Hike> | null)?.id ?? '').slice(0, 64));
-      }
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+    const accepted: Hike[] = [];
+    for (const item of hikes) {
+      const hike = parseHike(item, latest);
+      if (hike) accepted.push(hike);
+      else rejected.push(String((item as Partial<Hike> | null)?.id ?? '').slice(0, 64));
     }
-    return c.json<SyncResponse>({ hikes: hikesOf(user.id), rejected });
+    await db.batch(
+      accepted.map((hike) => ({
+        sql: 'INSERT INTO hikes (user_id, id, route_id, started_at, finished_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+        args: [user.id, hike.id, hike.routeId, hike.startedAt, hike.finishedAt],
+      })),
+    );
+    return c.json<SyncResponse>({ hikes: await hikesOf(user.id), rejected });
   });
 
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'Esa dirección no existe.' }, 404));

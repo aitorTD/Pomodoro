@@ -1,5 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import type { ScryptOptions } from 'node:crypto';
+import type { Db } from './db.ts';
 
 const PARAMS: ScryptOptions = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const KEY_LENGTH = 32;
@@ -34,32 +35,43 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('base64url');
 }
 
-/** Límite de intentos en memoria: suficiente para una sola instancia. */
+/**
+ * Límite de intentos. Se guarda en la base de datos porque puede haber varios
+ * servidores a la vez; de cada clave solo queda su huella, no el correo ni la IP.
+ */
 export class RateLimiter {
-  private readonly hits = new Map<string, { count: number; resetAt: number }>();
+  private readonly db: Db;
+  private readonly name: string;
   private readonly max: number;
   private readonly windowMs: number;
 
-  constructor(max: number, windowMs: number) {
+  constructor(db: Db, name: string, max: number, windowMs: number) {
+    this.db = db;
+    this.name = name;
     this.max = max;
     this.windowMs = windowMs;
   }
 
-  blocked(key: string, now = Date.now()): boolean {
-    const hit = this.hits.get(key);
-    return !!hit && hit.resetAt > now && hit.count >= this.max;
+  private key(who: string): string {
+    return hashToken(`${this.name}|${who}`);
   }
 
-  add(key: string, now = Date.now()): void {
-    if (this.hits.size > 10_000) {
-      for (const [k, h] of this.hits) if (h.resetAt <= now) this.hits.delete(k);
-    }
-    const hit = this.hits.get(key);
-    if (!hit || hit.resetAt <= now) this.hits.set(key, { count: 1, resetAt: now + this.windowMs });
-    else hit.count++;
+  async blocked(who: string, now = Date.now()): Promise<boolean> {
+    const hit = await this.db.get<{ count: number }>('SELECT count FROM attempts WHERE key = ? AND reset_at > ?', this.key(who), now);
+    return !!hit && hit.count >= this.max;
   }
 
-  clear(key: string): void {
-    this.hits.delete(key);
+  async add(who: string, now = Date.now()): Promise<void> {
+    await this.db.batch([
+      { sql: 'DELETE FROM attempts WHERE reset_at <= ?', args: [now] },
+      {
+        sql: 'INSERT INTO attempts (key, count, reset_at) VALUES (?, 1, ?) ON CONFLICT (key) DO UPDATE SET count = count + 1',
+        args: [this.key(who), now + this.windowMs],
+      },
+    ]);
+  }
+
+  async clear(who: string): Promise<void> {
+    await this.db.run('DELETE FROM attempts WHERE key = ?', this.key(who));
   }
 }
