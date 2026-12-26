@@ -16,12 +16,19 @@ export interface ActiveHike extends Clock {
 }
 
 /**
- * En desarrollo, `?ritmo=60` hace que cada minuto dure un segundo, para poder
- * recorrer una ruta entera sin esperar. No existe en la versión publicada.
+ * El reloj de la ruta. En la versión de pruebas se puede acelerar y mover;
+ * en la publicada es la hora de siempre y nada más.
  */
-const pace = import.meta.env.DEV ? Math.max(1, Number(new URLSearchParams(location.search).get('ritmo')) || 1) : 1;
-const epoch = Date.now();
-const now = () => (pace === 1 ? Date.now() : epoch + (Date.now() - epoch) * pace);
+const warp = { pace: 1, from: Date.now(), at: Date.now() };
+const now = (): number => (__PRUEBAS__ ? warp.at + (Date.now() - warp.from) * warp.pace : Date.now());
+/** Cuántas veces más deprisa corre el tiempo. */
+export const pace = signal(1);
+
+export function setPace(times: number): void {
+  if (!__PRUEBAS__) return;
+  Object.assign(warp, { at: now(), from: Date.now(), pace: times });
+  pace.value = times;
+}
 
 function restoreHike(): ActiveHike | null {
   const saved = load<Partial<ActiveHike> | null>('hike', null);
@@ -59,17 +66,30 @@ export const eta = computed(() => {
   const hike = active.value;
   void second.value;
   if (!hike) return 0;
-  return Date.now() + (timelineOf(ROUTE_BY_ID[hike.routeId]).total - elapsedAt(hike, now())) / pace;
+  return Date.now() + (timelineOf(ROUTE_BY_ID[hike.routeId]).total - elapsedAt(hike, now())) / pace.value;
 });
 
 function set(hike: ActiveHike | null): void {
   active.value = hike;
-  save('hike', arrivedAt.value === null ? hike : null);
+  save('hike', arrivedAt.value !== null || !hike ? null : __PRUEBAS__ ? { ...hike, banked: elapsedAt(hike, now()), since: hike.since === null ? null : Date.now() } : hike);
+}
+
+/** Milisegundos de ruta hasta ahora mismo. */
+export const elapsedNow = (): number => (active.value ? elapsedAt(active.value, now()) : 0);
+
+/** Solo en la versión de pruebas: lleva la ruta a otro momento, sin avisar de lo que se salta. */
+export function travel(elapsed: number): void {
+  const hike = active.value;
+  if (!__PRUEBAS__ || !hike) return;
+  const { total } = timelineOf(ROUTE_BY_ID[hike.routeId]);
+  const at = Math.min(Math.max(elapsed, 0), total - 500);
+  arrivedAt.value = null;
+  set({ ...hike, banked: at, since: hike.since === null ? null : now(), seen: at });
 }
 
 export function begin(routeId: RouteId): void {
   arrivedAt.value = null;
-  set({ id: crypto.randomUUID(), routeId, startedAt: now(), banked: 0, since: null, seen: 0 });
+  set({ id: crypto.randomUUID(), routeId, startedAt: Date.now(), banked: 0, since: null, seen: 0 });
 }
 
 export function toggle(): void {
@@ -126,13 +146,11 @@ export function tick(events: HikeEvents): void {
 export function view(): HikeView {
   const hike = active.value;
   if (!hike) return last;
-  const elapsed = elapsedAt(hike, now());
   last = {
-    place: locate(timelineOf(ROUTE_BY_ID[hike.routeId]), elapsed),
-    elapsed,
+    place: locate(timelineOf(ROUTE_BY_ID[hike.routeId]), elapsedAt(hike, now())),
     paused: hike.since === null,
     arrivedAt: arrivedAt.value,
   };
   return last;
 }
-let last: HikeView = { place: locate(timelineOf(ROUTE_BY_ID.fuente), 0), elapsed: 0, paused: true, arrivedAt: null };
+let last: HikeView = { place: locate(timelineOf(ROUTE_BY_ID.fuente), 0), paused: true, arrivedAt: null };

@@ -39,7 +39,7 @@ server.use(
 server.get('*', serveStatic({ root: files, path: 'index.html' }));
 
 serve({ fetch: server.fetch, port }, (info) => {
-  console.log(`Pomontaña en http://localhost:${info.port}`);
+  console.log(`Tómate en http://localhost:${info.port}`);
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

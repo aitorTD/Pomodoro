@@ -6,11 +6,14 @@ import { haptic } from './app/device.ts';
 import { boot, flat, ready } from './app/director.ts';
 import { hiking, tab, toast } from './app/nav.ts';
 import type { Tab } from './app/nav.ts';
-import { AccountIcon, MedalIcon, RouteIcon } from './ui/icons.tsx';
+import { Bench } from './ui/bench.tsx';
+import { Closet } from './ui/closet.tsx';
+import { AccountIcon, LookIcon, MedalIcon, RouteIcon } from './ui/icons.tsx';
 import { Account, Home, Hud, Medals, Sheets } from './ui/screens.tsx';
 
 const TABS: [Tab, string, () => preact.JSX.Element][] = [
   ['rutas', 'Rutas', RouteIcon],
+  ['pinta', 'Pinta', LookIcon],
   ['medallas', 'Medallas', MedalIcon],
   ['cuenta', 'Cuenta', AccountIcon],
 ];
@@ -31,7 +34,7 @@ function App() {
       <div id="escenario" class={flat.value ? 'plano' : ''}>
         <canvas ref={canvas} id="mundo" aria-hidden="true" />
         <main>
-          {hiking.value ? <Hud /> : <Home />}
+          {hiking.value ? <Hud /> : page === 'pinta' ? <Closet /> : <Home />}
           <Page open={page === 'medallas'}><Medals /></Page>
           <Page open={page === 'cuenta'}><Account /></Page>
         </main>
@@ -50,6 +53,7 @@ function App() {
         )}
         <div class="aviso-zona" role="status">{toast.value && <p key={toast.value.id} class="aviso">{toast.value.text}</p>}</div>
       </div>
+      {__PRUEBAS__ && ready.value && <Bench />}
       {ready.value && <Sheets />}
     </>
   );
@@ -65,7 +69,7 @@ function Page({ open, children }: { open: boolean; children: preact.ComponentChi
 
 render(<App />, document.getElementById('app')!);
 
-if (import.meta.env.PROD) {
+if (import.meta.env.PROD && !__PRUEBAS__) {
   addEventListener('load', async () => {
     try {
       await navigator.serviceWorker.register('./sw.js');

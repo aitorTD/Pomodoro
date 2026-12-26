@@ -1,6 +1,7 @@
 /** El menú: cada ruta es un macizo que asoma del mar de niebla. */
 import * as THREE from 'three';
 import { ROUTES } from '../../shared/routes.ts';
+import type { Look } from '../../shared/look.ts';
 import type { Route, RouteId } from '../../shared/routes.ts';
 import { FarLand, MistSea, Mood, Sky } from './backdrop.ts';
 import { BIOMES } from './biomes.ts';
@@ -446,11 +447,13 @@ export class IslandsScene {
     this.sun.shadow.radius = 2;
     this.scene.add(this.sky.group, this.far.mesh, this.mist.mesh, this.sun, this.sun.target, this.ambient);
     this.walker.add(this.hiker.root, this.dog.root);
-    this.walker.traverse((o) => {
-      if (o instanceof THREE.Mesh) o.receiveShadow = false;
-    });
     this.hiker.root.scale.setScalar(0.72);
     this.dog.root.scale.setScalar(0.78);
+  }
+
+  wear(look: Look): void {
+    this.hiker.wear(look);
+    this.dog.wear(look);
   }
 
   /** Construye una isla cada vez, para repartir el trabajo entre fotogramas. */
@@ -559,7 +562,8 @@ export class IslandsScene {
     const grow = smooth(0, 0.6, this.walked) * (cheering ? smooth(0, 0.35, this.cheer) : 1);
     this.walker.scale.setScalar(1);
     this.hiker.root.scale.setScalar(Math.max(0.001, 0.72 * grow));
-    this.hiker.update(dt, cheering ? 'cheer' : 'walk', cheering ? 0 : speed * dt * 1.3);
+    this.hiker.update(dt, cheering ? 'cheer' : 'walk', cheering ? 0 : speed * dt);
+    this.dog.root.visible = this.dog.present;
     const lead = Math.min(d + 1.15, total);
     island.along(lead, this.dog.root.position);
     island.along(Math.min(lead + 0.4, total), b);
@@ -567,7 +571,7 @@ export class IslandsScene {
       this.dog.root.rotation.y = Math.atan2(b.x - this.dog.root.position.x, b.z - this.dog.root.position.z);
     }
     this.dog.root.scale.setScalar(Math.max(0.001, 0.78 * grow));
-    this.dog.update(dt, cheering ? 0 : speed * dt * 1.2, false, cheering);
+    this.dog.update(dt, cheering ? 0 : speed * dt, false, cheering);
   }
 }
 

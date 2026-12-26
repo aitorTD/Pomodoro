@@ -38,6 +38,11 @@ const TABLES = [
     finished_at INTEGER NOT NULL,
     PRIMARY KEY (user_id, id)
   ) STRICT`,
+  `CREATE TABLE IF NOT EXISTS looks (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    data       TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  ) STRICT`,
   `CREATE TABLE IF NOT EXISTS attempts (
     key      TEXT PRIMARY KEY,
     count    INTEGER NOT NULL,

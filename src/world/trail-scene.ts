@@ -1,5 +1,6 @@
 /** La ruta en marcha: un camino que se construye por delante y se recicla por detrás. */
 import * as THREE from 'three';
+import type { Look } from '../../shared/look.ts';
 import type { Route } from '../../shared/routes.ts';
 import { WALK_SPEED } from '../../shared/timeline.ts';
 import type { Place } from '../../shared/timeline.ts';
@@ -30,8 +31,6 @@ const REBASE = 360;
 export interface Frame {
   dt: number;
   place: Place;
-  /** Milisegundos transcurridos en total: mueven los planos de cámara. */
-  elapsed: number;
   paused: boolean;
   /** Segundos desde la llegada, o null si la ruta sigue. */
   arrived: number | null;
@@ -53,12 +52,16 @@ interface HaltView {
 
 /** Encuadres mientras se camina: ángulo desde la espalda, altura y distancia. */
 const SHOTS: readonly (readonly [angle: number, pitch: number, dist: number])[] = [
-  [0.3, 0.055, 14],
-  [1.15, 0.05, 16],
-  [0.55, 0.17, 24],
-  [2.5, 0.045, 13],
+  [0.32, 0.055, 11],
+  [1.15, 0.05, 14],
+  [0.8, 0.07, 7],
+  [0.55, 0.17, 23],
+  [2.55, 0.035, 8.5],
 ];
 const SHOT_SECONDS = 55;
+/** En los respiros se alterna la vista de cerca con la del paisaje. */
+const REST_NEAR = 20;
+const REST_FAR = 26;
 
 let hazeMap: THREE.CanvasTexture | undefined;
 /** Mancha redonda y difusa para el humo. */
@@ -96,24 +99,31 @@ export class TrailScene {
   private readonly sea: THREE.Mesh | null = null;
   private readonly waterOffset = { value: new THREE.Vector2() };
   private readonly waters: THREE.ShaderMaterial[] = [];
-  private readonly hiker = new Hiker();
-  private readonly dog = new Dog();
+  private readonly hiker: Hiker;
+  private readonly dog: Dog;
   private readonly origin = new THREE.Vector3();
   private readonly pixelScale = { value: 800 };
 
   /** Posición absoluta del senderista y de la perra. */
   private readonly feet = new THREE.Vector3();
+  private readonly trace = new THREE.Vector3();
   private readonly dogAt = new THREE.Vector3();
   private dogYaw = Math.PI;
   private yaw = Math.PI;
   private fresh = true;
   private portrait = false;
+  /** Reloj de los encuadres: el de la pared, no el de la ruta. */
+  private shotClock = 0;
+  /** Segundos que lleva sentado. */
+  private seated = 0;
 
   private readonly cam = { yaw: 0, pitch: 0.25, dist: 9, lift: 1.05, x: 0, z: 0 };
   private readonly orbit = { yaw: 0, pitch: 0, zoom: 1, idle: 99, vx: 0 };
 
-  constructor(route: Route, title: string, detail: string) {
+  constructor(route: Route, title: string, detail: string, look: Look) {
     this.route = route;
+    this.hiker = new Hiker(look);
+    this.dog = new Dog(look);
     const biome = BIOMES[route.id];
     this.trail = new Trail(route, biome);
     this.fog = new THREE.Fog('#ffffff', 22, 150);
@@ -173,12 +183,12 @@ export class TrailScene {
       this.scene.add(this.sea);
     }
 
-    for (const figure of [this.hiker.root, this.dog.root]) {
-      figure.traverse((o) => {
-        if (o instanceof THREE.Mesh) o.receiveShadow = false;
-      });
-      this.scene.add(figure);
-    }
+    this.scene.add(this.hiker.root, this.dog.root);
+  }
+
+  wear(look: Look): void {
+    this.hiker.wear(look);
+    this.dog.wear(look);
   }
 
   private water(color: string, light: string): THREE.ShaderMaterial {
@@ -371,12 +381,18 @@ export class TrailScene {
     this.orbit.idle = 0;
   }
 
+  nextShot(): void {
+    this.shotClock = (Math.floor(this.shotClock / SHOT_SECONDS) + 1) * SHOT_SECONDS;
+    const at = this.seated % (REST_NEAR + REST_FAR);
+    this.seated += (at < REST_NEAR ? REST_NEAR : REST_NEAR + REST_FAR) - at;
+  }
+
   zoom(factor: number): void {
     this.orbit.zoom = clamp(this.orbit.zoom * factor, 0.55, 1.7);
     this.orbit.idle = 0;
   }
 
-  update({ dt, place, elapsed, paused, arrived }: Frame): void {
+  update({ dt, place, paused, arrived }: Frame): void {
     const { trail, hiker } = this;
     const time = world.uTime.value;
     const s = (place.walked / 1000) * WALK_SPEED;
@@ -385,6 +401,7 @@ export class TrailScene {
     const before = shift.copy(this.feet);
     let pose: Pose = paused ? 'stand' : 'walk';
     let face: number;
+    let grade = 0;
 
     // 1. Dónde está el senderista.
     if (resting || arrived !== null) {
@@ -419,6 +436,7 @@ export class TrailScene {
     } else {
       trail.point(s, 0.16 * Math.sin(s / 9), this.feet);
       face = trail.heading(s);
+      grade = (trail.level(s + 0.4) - trail.level(s - 0.4)) / 0.8;
       hiker.carry(true);
     }
 
@@ -433,7 +451,7 @@ export class TrailScene {
     this.yaw = dampAngle(this.yaw, face, 6, dt);
     hiker.root.position.copy(this.feet).sub(this.origin);
     hiker.root.rotation.y = this.yaw;
-    hiker.update(dt, pose, this.fresh ? 0 : Math.min(jump, 0.4));
+    hiker.update(dt, pose, this.fresh ? 0 : Math.min(jump, dt * 2.4), grade);
 
     // 2. La perra va a su aire, pero cerca.
     this.updateDog(dt, s, time, pose, resting || arrived !== null ? this.halts[place.segment.index]! : null, arrived !== null);
@@ -452,7 +470,9 @@ export class TrailScene {
 
     // 5. Cámara y decorado.
     const resthalt = resting || arrived !== null ? this.halts[place.segment.index]! : null;
-    this.frameCamera(dt, elapsed / 1000, face, resthalt?.halt.mark ?? null, resthalt, pose === 'cheer');
+    this.shotClock += dt;
+    this.seated = pose === 'sit' ? this.seated + dt : 0;
+    this.frameCamera(dt, this.shotClock, face, resthalt?.halt.mark ?? null, resthalt, pose === 'cheer');
     world.uFocus.value.copy(hiker.root.position);
     world.uBend.value = trail.biome.bend ?? BEND;
     this.mood.ink();
@@ -468,6 +488,8 @@ export class TrailScene {
 
   private updateDog(dt: number, s: number, time: number, pose: Pose, view: HaltView | null, happy: boolean): void {
     const { trail, dog } = this;
+    dog.root.visible = dog.present;
+    if (!dog.present) return;
     const target = position;
     let rest: number | null = null;
     if (view && pose !== 'walk') {
@@ -528,6 +550,9 @@ export class TrailScene {
 
   private frameCamera(dt: number, clock: number, face: number, mark: Landmark | null, view: HaltView | null, cheering: boolean): void {
     const { cam, orbit, trail } = this;
+    // Metros por segundo: en las pruebas el reloj puede correr mucho.
+    const pace = dt > 0 ? Math.hypot(this.feet.x - this.trace.x, this.feet.z - this.trace.z) / dt : 0;
+    this.trace.copy(this.feet);
     const side = trail.biome.camSide;
     let yaw: number;
     let pitch: number;
@@ -545,6 +570,16 @@ export class TrailScene {
       tx = focus.x;
       tz = focus.z;
       lift = (mark.view.lift ?? 0.9 + mark.view.dist * 0.09) + dist * (this.portrait ? 0.08 : 0.05);
+      if (this.seated > 0 && this.seated % (REST_NEAR + REST_FAR) < REST_NEAR) {
+        // De cerca y de cara: se ve el sorbo, el bocado y al perro.
+        const drift = Math.sin(clock * 0.1) * 0.16;
+        yaw = seat.yaw + view.turn + (mark.dog.x > seat.x === Math.cos(seat.yaw) > 0 ? 0.55 : -0.55) + drift;
+        pitch = 0.09;
+        dist = 6.1;
+        tx = this.feet.x;
+        tz = this.feet.z;
+        lift = mark.seat.height + 0.38;
+      }
       if (cheering && dist < 18) {
         dist *= 0.86;
         tx = lerp(tx, this.feet.x, 0.6);
@@ -583,7 +618,7 @@ export class TrailScene {
     cam.dist = damp(cam.dist, dist, rate, dt);
     cam.lift = damp(cam.lift, lift, rate, dt);
     // Al caminar sigue al senderista sin retraso; al parar se desliza hasta la escena.
-    const grip = mark ? 1.7 : 9;
+    const grip = mark ? 1.7 : Math.max(9, pace * 3);
     cam.x = damp(cam.x, tx, grip, dt);
     cam.z = damp(cam.z, tz, grip, dt);
 
@@ -613,6 +648,8 @@ export class TrailScene {
     this.waters.forEach((w) => w.dispose());
     this.sun.shadow.map?.dispose();
     this.sea?.geometry.dispose();
+    this.hiker.dispose();
+    this.dog.dispose();
     this.drift?.geometry.dispose();
   }
 }

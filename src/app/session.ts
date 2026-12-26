@@ -3,8 +3,11 @@
  * sesión se envía al servidor, y lo que no salga a la primera queda en cola.
  */
 import { computed, signal } from '@preact/signals';
-import type { ErrorResponse, Field, Hike, SessionResponse, SyncResponse, User } from '../../shared/api.ts';
+import type { ErrorResponse, Field, Hike, LookResponse, SessionResponse, SyncResponse, User } from '../../shared/api.ts';
+import { ROUTES } from '../../shared/routes.ts';
 import type { RouteId } from '../../shared/routes.ts';
+import { timelineOf } from '../../shared/timeline.ts';
+import { adopt, dress, hasUnsentLook, look, setUnsent } from './look.ts';
 import { load, save } from './storage.ts';
 
 /** Con `VITE_SIN_CUENTAS=1` se compila una versión sin servidor: las medallas viven en el dispositivo. */
@@ -35,7 +38,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok || !data) {
     const { error, field } = (data ?? {}) as Partial<ErrorResponse>;
-    throw new ApiError(error ?? 'El servidor no ha respondido bien. Prueba otra vez en un momento.', response.ok ? 0 : response.status, field);
+    throw new ApiError(error ?? 'Al servidor le ha dado una pájara. Prueba otra vez en un momento.', response.ok ? 0 : response.status, field);
   }
   return data as T;
 }
@@ -78,6 +81,8 @@ function open(session: SessionResponse): void {
   user.value = session.user;
   synced.value = session.hikes;
   store();
+  // Manda lo último que haya tocado la persona; si no ha tocado nada, lo que tenga su cuenta.
+  if (session.look && !hasUnsentLook()) adopt(session.look);
 }
 
 export async function register(name: string, email: string, password: string): Promise<void> {
@@ -104,13 +109,7 @@ export async function restore(): Promise<void> {
   try {
     const session = await call<SessionResponse>('/api/session');
     if (session.user) open(session);
-    else if (user.value) {
-      // La sesión caducó: lo que se ve en pantalla pasa a ser local para no perderlo.
-      pending.value = hikes.value;
-      user.value = null;
-      synced.value = [];
-      store();
-    }
+    else if (user.value) expire();
     await sync();
   } catch {
     // Ya se volverá a intentar al recuperar la conexión.
@@ -124,6 +123,24 @@ export function record(hike: Hike): void {
   void sync();
 }
 
+let wearing = 0;
+
+/** Cambia el aspecto y lo manda a la cuenta cuando la persona deja de probarse cosas. */
+export function wear(change: Partial<typeof look.value>): void {
+  dress(change);
+  clearTimeout(wearing);
+  wearing = window.setTimeout(() => void sync(), 1500);
+}
+
+/** Solo en la versión de pruebas: una medalla de cada, o ninguna. */
+export function fakeMedals(all: boolean): void {
+  if (!__PRUEBAS__) return;
+  const now = Date.now();
+  synced.value = [];
+  pending.value = all ? ROUTES.map((route) => ({ id: crypto.randomUUID(), routeId: route.id, startedAt: now - timelineOf(route).total, finishedAt: now })) : [];
+  store();
+}
+
 let syncing: Promise<void> | null = null;
 
 export function sync(): Promise<void> {
@@ -131,8 +148,31 @@ export function sync(): Promise<void> {
   return syncing;
 }
 
+function expire(): void {
+  // La sesión caducó: lo que se ve en pantalla pasa a ser local para no perderlo.
+  pending.value = hikes.value;
+  user.value = null;
+  synced.value = [];
+  store();
+}
+
 async function push(): Promise<void> {
-  if (!user.value || !pending.value.length) return;
+  if (user.value && hasUnsentLook()) await pushLook();
+  if (user.value && pending.value.length) await pushHikes();
+}
+
+async function pushLook(): Promise<void> {
+  const sent = look.value;
+  try {
+    await call<LookResponse>('/api/look', { look: sent });
+    // Si ha cambiado algo mientras tanto, queda pendiente el siguiente envío.
+    if (look.value === sent) setUnsent(false);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) expire();
+  }
+}
+
+async function pushHikes(): Promise<void> {
   const sent = pending.value;
   try {
     const { hikes: saved } = await call<SyncResponse>('/api/hikes', { hikes: sent });
@@ -141,12 +181,7 @@ async function push(): Promise<void> {
     pending.value = pending.value.filter((h) => !ids.has(h.id));
     store();
   } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      pending.value = hikes.value;
-      user.value = null;
-      synced.value = [];
-      store();
-    }
+    if (error instanceof ApiError && error.status === 401) expire();
   }
 }
 

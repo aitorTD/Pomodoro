@@ -5,7 +5,7 @@
 import { batch, effect, signal } from '@preact/signals';
 import type { RouteId } from '../../shared/routes.ts';
 
-export type Tab = 'rutas' | 'medallas' | 'cuenta';
+export type Tab = 'rutas' | 'pinta' | 'medallas' | 'cuenta';
 export type Sheet =
   | { kind: 'auth'; mode: 'register' | 'login' }
   | { kind: 'exit' }

@@ -8,6 +8,7 @@ import type { Hono } from 'hono';
 import type { SessionResponse, SyncResponse } from '../shared/api.ts';
 import { createApp } from '../server/app.ts';
 import { openLocal, openTurso } from '../server/db.ts';
+import { DEFAULT_LOOK, isLook, randomLook, toLook } from '../shared/look.ts';
 import type { Db } from '../server/db.ts';
 
 const MIN = 60_000;
@@ -125,6 +126,28 @@ for (const [name, open] of Object.entries(engines)) describe(name, () => {
     assert.equal(((await (await other.get('/api/session')).json()) as SessionResponse).hikes.length, 0);
   });
 
+  test('el aspecto se guarda con la cuenta y vuelve al entrar', async () => {
+    const c = client(await fresh());
+    assert.equal((await c.post('/api/look', { look: DEFAULT_LOOK })).status, 401);
+    await c.post('/api/register', ana);
+    const now = async () => ((await (await c.get('/api/session')).json()) as SessionResponse).look;
+    assert.equal(await now(), null);
+
+    assert.equal((await c.post('/api/look', { look: { ...DEFAULT_LOOK, hat: 'tomate' } })).status, 200);
+    const last = { ...DEFAULT_LOOK, hat: 'boina', dog: 'salchicha' };
+    assert.equal((await c.post('/api/look', { look: { ...last, sobra: 'x'.repeat(50) } })).status, 200);
+    assert.deepEqual(await now(), last);
+
+    for (const look of [null, 'boina', { ...last, hat: 'corona' }, { ...last, skin: 99 }, { ...last, skin: 1.5 }]) {
+      assert.equal((await c.post('/api/look', { look })).status, 400);
+    }
+    assert.deepEqual(await now(), last);
+
+    await c.post('/api/logout');
+    const back = (await (await c.post('/api/login', { email: ana.email, password: ana.password })).json()) as SessionResponse;
+    assert.deepEqual(back.look, last);
+  });
+
   test('solo se aceptan peticiones JSON del propio sitio', async () => {
     const c = client(await fresh());
     assert.equal((await c.post('/api/login', {}, { 'content-type': 'text/plain' })).status >= 400, true);
@@ -135,4 +158,10 @@ for (const [name, open] of Object.entries(engines)) describe(name, () => {
     );
     assert.equal(res.status, 403);
   });
+});
+
+test('un aspecto roto se arregla pieza a pieza', () => {
+  for (let i = 0; i < 50; i++) assert.equal(isLook(randomLook()), true);
+  assert.deepEqual(toLook(null), DEFAULT_LOOK);
+  assert.deepEqual(toLook({ hat: 'corona', dog: 'mastin', skin: -1 }), { ...DEFAULT_LOOK, dog: 'mastin' });
 });

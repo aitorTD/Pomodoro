@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "Pomontaña",
-  "short_name": "Pomontaña",
-  "description": "Un temporizador pomodoro que se camina: concéntrate por tramos, descansa en las paradas y vuelve con una medalla.",
+  "name": "Tómate",
+  "short_name": "Tómate",
+  "description": "Pomodoros a pie: tú trabajas 25 minutos, un senderista en 3D anda por ti y en las paradas descansáis los dos.",
   "lang": "es",
   "dir": "ltr",
   "start_url": "./",

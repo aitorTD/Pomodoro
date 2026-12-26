@@ -1,15 +1,15 @@
-# Pomontaña
+# Tómate
 
-Un temporizador pomodoro que se camina. Eliges una ruta de senderismo, un caminante la recorre en 3D mientras trabajas y cada descanso es una parada real del camino. Al llegar a la meta ganas la medalla de la ruta.
+Pomodoros a pie. Eliges una ruta, un senderista la anda en 3D mientras trabajas y en cada parada descansáis los dos. Al llegar, medalla. Antes de salir puedes cambiarle la ropa, la cara, la mochila y el perro.
 
-| Ruta | Duración | Tramos de 25 min |
+| Ruta | Duración | Tomates de 25 min |
 | --- | --- | --- |
-| Paseo de la Fuente | 25 min | 1 |
-| Hayedo del Zorro | 55 min | 2 |
-| Senda del Faro | 1 h 25 min | 3 |
-| Ibón Azul | 1 h 55 min | 4 |
-| Barrancos del Sol | 3 h 5 min | 6 |
-| Pico Tresnieves | 4 h 10 min | 8 |
+| De Buena Fuente | 25 min | 1 |
+| Haya Paz | 55 min | 2 |
+| La Mar de Bien | 1 h 25 min | 3 |
+| Ibón Voyage | 1 h 55 min | 4 |
+| Tierra Trágame | 3 h 5 min | 6 |
+| Las Cuatro y Pico | 4 h 10 min | 8 |
 
 ## Ponerla en marcha
 
@@ -20,7 +20,15 @@ npm install
 npm run dev      # http://localhost:5173, con la API incluida
 ```
 
-En desarrollo, `http://localhost:5173/?ritmo=60` hace que cada minuto dure un segundo. Sirve para ver paradas y llegadas sin esperar.
+### Probarla sin esperar 25 minutos
+
+Con `npm run dev` hay un panel «Pruebas» a la izquierda. En ruta permite escribir cuánto queda, acabar el tramo, saltar a la siguiente parada o a la meta, acelerar el reloj hasta ×300 y cambiar de cámara. Fuera de la ruta, dar o quitar todas las medallas y volver a ver la bienvenida.
+
+```sh
+npm run build:pruebas   # deja pruebas/tomate.html
+```
+
+Ese archivo lleva la app entera con el mismo panel y se abre con doble clic, sin servidor. No tiene cuentas: todo se guarda en el navegador. La versión publicada no incluye el panel.
 
 ```sh
 npm test         # rutas, tiempos, cuentas y sesiones
@@ -51,9 +59,9 @@ Para alojarla sin servidor, `VITE_SIN_CUENTAS=1 npm run build` deja en `dist/` u
 
 ## Cómo está hecha
 
-- `shared/`: las rutas y el cálculo del tiempo. La posición del caminante sale siempre del reloj, así que no se desvía aunque la pestaña quede en segundo plano o se recargue la página.
+- `shared/`: las rutas, el aspecto del senderista y el cálculo del tiempo. La posición del caminante sale siempre del reloj, así que no se desvía aunque la pestaña quede en segundo plano o se recargue la página.
 - `server/`: API con Hono y SQLite, en un archivo propio o en Turso. Contraseñas con scrypt y sesiones en cookie `HttpOnly`.
-- `src/world/`: el mundo en Three.js. El terreno se genera por trozos y se recicla mientras se avanza.
+- `src/world/`: el mundo en Three.js. El terreno se genera por trozos y se recicla mientras se avanza. El senderista y el perro se modelan y se animan por código (`hiker-body.ts`, `hiker.ts`, `dog.ts`): cada pie se planta en el suelo y la pierna se resuelve desde ahí.
 - `src/app/`: reloj, sesión, sonido, avisos y navegación.
 - `src/ui/`: pantallas en Preact.
 

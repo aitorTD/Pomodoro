@@ -232,7 +232,7 @@ export function MedalSpin({ id, back }: { id: RouteId; back: string }) {
               <path d={SHAPES[id]} fill={BRASS} />
               <path d={SHAPES[id]} fill="#d3b276" transform={inset(0.89)} />
             </g>
-            <text x="100" y="98" text-anchor="middle">Pomontaña</text>
+            <text x="100" y="98" text-anchor="middle">Tómate</text>
             <text x="100" y="121" text-anchor="middle" class="fecha">{back}</text>
           </svg>
         </div>

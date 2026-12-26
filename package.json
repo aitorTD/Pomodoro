@@ -3,13 +3,14 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Temporizador pomodoro en forma de rutas de senderismo en 3D",
+  "description": "Tómate: pomodoros a pie, con rutas de senderismo en 3D",
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:pruebas": "tsc --noEmit && node scripts/pruebas.ts",
     "build:vercel": "tsc --noEmit && node scripts/vercel.ts",
     "start": "NODE_ENV=production node server/index.ts",
     "test": "node --test 'tests/*.test.ts'",

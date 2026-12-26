@@ -4,7 +4,9 @@ import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { csrf } from 'hono/csrf';
-import type { ErrorResponse, Field, Hike, SessionResponse, SyncResponse, User } from '../shared/api.ts';
+import type { ErrorResponse, Field, Hike, LookResponse, SessionResponse, SyncResponse, User } from '../shared/api.ts';
+import { isLook, toLook } from '../shared/look.ts';
+import type { Look } from '../shared/look.ts';
 import { isRouteId, ROUTE_BY_ID } from '../shared/routes.ts';
 import { timelineOf } from '../shared/timeline.ts';
 import { hashPassword, hashToken, newToken, RateLimiter, verifyPassword } from './auth.ts';
@@ -68,6 +70,18 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
       userId,
     );
 
+  const lookOf = async (userId: number): Promise<Look | null> => {
+    const row = await db.get<{ data: string }>('SELECT data FROM looks WHERE user_id = ?', userId);
+    return row ? toLook(JSON.parse(row.data)) : null;
+  };
+
+  /** Todo lo que el cliente necesita saber de una persona al entrar. */
+  const sessionOf = async (user: User | null): Promise<SessionResponse> => {
+    if (!user) return { user: null, hikes: [], look: null };
+    const [hikes, look] = await Promise.all([hikesOf(user.id), lookOf(user.id)]);
+    return { user, hikes, look };
+  };
+
   const openSession = async (c: Context, userId: number): Promise<void> => {
     const { token, hash } = newToken();
     const now = Date.now();
@@ -102,14 +116,11 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     c.header('Cache-Control', 'no-store');
   });
 
-  app.get('/api/session', async (c) => {
-    const user = await currentUser(c);
-    return c.json<SessionResponse>({ user, hikes: user ? await hikesOf(user.id) : [] });
-  });
+  app.get('/api/session', async (c) => c.json<SessionResponse>(await sessionOf(await currentUser(c))));
 
   app.post('/api/register', async (c) => {
     const ip = `alta:${clientIp(c)}`;
-    if (await attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Espera unos minutos y prueba otra vez.');
+    if (await attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Tómate unos minutos y prueba otra vez.');
     const data = await body(c);
     const name = text(data.name);
     const email = text(data.email).toLowerCase();
@@ -135,7 +146,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
       throw err;
     }
     await openSession(c, id);
-    return c.json<SessionResponse>({ user: { id, name, email }, hikes: [] }, 201);
+    return c.json<SessionResponse>({ user: { id, name, email }, hikes: [], look: null }, 201);
   });
 
   app.post('/api/login', async (c) => {
@@ -148,7 +159,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     const ip = clientIp(c);
     const account = `${ip}|${email}`;
     if ((await attemptsByAccount.blocked(account)) || (await attemptsByIp.blocked(ip))) {
-      return fail(c, 429, 'Demasiados intentos. Espera unos minutos y prueba otra vez.');
+      return fail(c, 429, 'Demasiados intentos. Tómate unos minutos y prueba otra vez.');
     }
     const row = await findByEmail(email);
     const ok = await verifyPassword(password, row?.password_hash ?? (await decoy));
@@ -159,10 +170,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     }
     await attemptsByAccount.clear(account);
     await openSession(c, row.id);
-    return c.json<SessionResponse>({
-      user: { id: row.id, name: row.name, email: row.email },
-      hikes: await hikesOf(row.id),
-    });
+    return c.json<SessionResponse>(await sessionOf({ id: row.id, name: row.name, email: row.email }));
   });
 
   app.post('/api/logout', async (c) => {
@@ -196,12 +204,29 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     return c.json<SyncResponse>({ hikes: await hikesOf(user.id), rejected });
   });
 
+  app.post('/api/look', async (c) => {
+    const user = await currentUser(c);
+    if (!user) return fail(c, 401, 'Tu sesión ha caducado. Entra de nuevo para guardar tu pinta.');
+    const { look } = await body(c);
+    if (!isLook(look)) return fail(c, 400, 'Ese aspecto no es válido.');
+    // Se guarda solo lo que la app conoce, sin campos de más.
+    const clean = toLook(look);
+    await db.run(
+      `INSERT INTO looks (user_id, data, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT (user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
+      user.id,
+      JSON.stringify(clean),
+      Date.now(),
+    );
+    return c.json<LookResponse>({ look: clean });
+  });
+
   app.all('/api/*', (c) => c.json<ErrorResponse>({ error: 'Esa dirección no existe.' }, 404));
 
   app.onError((err, c) => {
     if ('getResponse' in err) return err.getResponse();
     console.error(err);
-    return c.json<ErrorResponse>({ error: 'El servidor ha tenido un problema. Prueba otra vez en un momento.' }, 500);
+    return c.json<ErrorResponse>({ error: 'Al servidor le ha dado una pájara. Prueba otra vez en un momento.' }, 500);
   });
 
   return app;

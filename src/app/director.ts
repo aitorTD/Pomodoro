@@ -1,13 +1,17 @@
 /** Une las piezas: el mundo 3D, el reloj de la ruta, el sonido y las transiciones. */
 import { effect, signal } from '@preact/signals';
+import { useLayoutEffect, useRef } from 'preact/hooks';
 import { ROUTES } from '../../shared/routes.ts';
 import type { Route } from '../../shared/routes.ts';
 import type { Segment } from '../../shared/timeline.ts';
 import type { Engine, Insets } from '../world/engine.ts';
+import type { Pose } from '../world/hiker.ts';
+import type { Focus } from '../world/studio.ts';
 import { heartbeat, haptic, keepAwake, notify } from './device.ts';
 import { countdown, routeFacts } from './format.ts';
 import { active, arrivedAt, begin, clear, go, paused, place, route as currentRoute, tick, toggle, view, waiting } from './hike.ts';
 import type { HikeEvents } from './hike.ts';
+import { look } from './look.ts';
 import { hiking, setHikeBack, sheet, startNavigation, tab } from './nav.ts';
 import { medals, record, restore } from './session.ts';
 import { settings } from './settings.ts';
@@ -25,6 +29,10 @@ export const ready = signal(false);
 export const flat = signal(false);
 /** Es de noche en la ruta: la interfaz se oscurece con ella. */
 export const dark = signal(false);
+
+/** Lo que hace el senderista en el vestidor, y adónde mira la cámara. */
+export const posture = signal<Pose>('walk');
+export const focus = signal<Focus>('todo');
 
 let engine: Engine | null = null;
 let busy = false;
@@ -77,7 +85,7 @@ function gestures(canvas: HTMLCanvasElement): void {
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     spread = spreadOf();
-    if (!engine || engine.inTrail || busy || fingers.size > 1) return;
+    if (!engine || engine.inTrail || engine.inStudio || busy || fingers.size > 1) return;
     reel.held = true;
     origin = engine.islands.position;
     startX = lastX = e.clientX;
@@ -96,7 +104,7 @@ function gestures(canvas: HTMLCanvasElement): void {
     const dy = e.clientY - finger.y;
     finger.x = e.clientX;
     finger.y = e.clientY;
-    if (engine.inTrail) {
+    if (engine.inTrail || engine.inStudio) {
       if (fingers.size > 1) {
         const now = spreadOf();
         if (spread && now) engine.zoom(spread / now);
@@ -136,6 +144,7 @@ function gestures(canvas: HTMLCanvasElement): void {
     (e) => {
       e.preventDefault();
       if (!engine) return;
+      if (engine.inStudio) return engine.drag(-e.deltaX || -e.deltaY, 0);
       if (engine.inTrail) return engine.zoom(Math.exp(e.deltaY * 0.0012));
       const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (Math.abs(delta) < 12 || e.timeStamp - wheelAt < 380) return;
@@ -166,6 +175,20 @@ export function setInsets(insets: Partial<Insets>): void {
 }
 let pendingInsets: Partial<Insets> = {};
 
+/** Avisa a la cámara de cuánta pantalla tapa un elemento. */
+export function useInset<T extends HTMLElement>(edge: 'top' | 'bottom', trim = 0) {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const measure = () => setInsets({ [edge]: Math.max(0, el.offsetHeight - trim) });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
 /* ------------------------------------------------------------------ */
 /* Transición: la cámara se mete en la niebla y sale al otro lado       */
 /* ------------------------------------------------------------------ */
@@ -193,6 +216,24 @@ const frames = (n: number) =>
     const next = () => (n-- > 0 ? requestAnimationFrame(next) : resolve());
     next();
   });
+
+/** Entra y sale del vestidor con un parpadeo de niebla. */
+let dressing = 0;
+async function dress(on: boolean): Promise<void> {
+  if (!engine || engine.inStudio === on) return;
+  const turn = ++dressing;
+  const canvas = engine.renderer.domElement;
+  const quick = calm.matches ? 1 : 170;
+  const shade = canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: quick, easing: 'ease-in', fill: 'forwards' });
+  await shade.finished.catch(() => undefined);
+  if (on && turn === dressing) await engine.enterStudio();
+  if (turn === dressing) {
+    engine.showStudio(on);
+    await frames(2);
+  }
+  shade.cancel();
+  if (turn === dressing) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: quick * 2, easing: 'ease-out' });
+}
 
 /* ------------------------------------------------------------------ */
 /* La ruta                                                              */
@@ -278,12 +319,12 @@ const events: HikeEvents = {
     if (done.kind === 'walk') {
       sounds.rest();
       haptic([30, 60, 30]);
-      announce(`Has llegado: ${done.stop.name}`, `Descansa ${done.stop.rest} min. ${done.stop.tip}`);
+      announce(`Parada: ${done.stop.name}`, `${done.stop.rest} min de respiro. ${done.stop.tip}`);
     } else {
       sounds.resume();
       haptic([20, 50, 20, 50, 40]);
-      if (paused.value) announce('Descanso terminado', 'Vuelve cuando quieras seguir caminando.');
-      else if (next) announce('En marcha', `Siguiente parada: ${next.stop.name}.`);
+      if (paused.value) announce('Se acabó el respiro', 'El camino te espera.');
+      else if (next) announce('Otra vez en marcha', `Siguiente parada: ${next.stop.name}.`);
     }
     if (!paused.value) ambienceForPlace();
   },
@@ -294,11 +335,20 @@ const events: HikeEvents = {
     haptic([40, 60, 40, 60, 120]);
     void keepAwake(false);
     const route = ROUTES.find((r) => r.id === hike.routeId)!;
-    announce(`Ruta completada: ${route.name}`, `Has ganado la medalla ${route.medal}.`);
+    announce(`Has llegado: ${route.name}`, `Medalla ${route.medal}. Sudada.`);
     // Primero se ve la celebración; luego sube la medalla.
     setTimeout(() => (sheet.value = { kind: 'arrival', routeId: hike.routeId, first }), calm.matches ? 400 : 3400);
   },
 };
+
+/** Solo en la versión de pruebas. */
+export const nextShot = (): void => engine?.nextShot();
+export const welcomes = signal(0);
+export function resetWelcome(): void {
+  save('visto', null);
+  tab.value = 'rutas';
+  welcomes.value++;
+}
 
 /** La barra de estado acompaña al cielo, y el panel a la hora del día. */
 function theme(): void {
@@ -306,7 +356,7 @@ function theme(): void {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(sky.slice(i, i + 2), 16)) as [number, number, number];
   dark.value = hiking.value && !flat.value && r * 0.3 + g * 0.59 + b * 0.11 < 104;
   const meta = document.querySelector<HTMLMetaElement>('meta[name=theme-color]');
-  if (meta) meta.content = !hiking.value && tab.value !== 'rutas' ? '#eef2ef' : sky;
+  if (meta) meta.content = !hiking.value && (tab.value === 'medallas' || tab.value === 'cuenta') ? '#eef2ef' : sky;
 }
 
 /* ------------------------------------------------------------------ */
@@ -342,10 +392,13 @@ export async function boot(canvas: HTMLCanvasElement): Promise<void> {
     gestures(canvas);
     // Una isla por fotograma, para no bloquear la pantalla de carga.
     while (world.islands.buildNext()) await frames(1);
+    effect(() => world.setLook(look.value));
     effect(() => world.setSaver(settings.value.saver));
+    effect(() => world.direct(posture.value, focus.value));
+    effect(() => void dress(tab.value === 'pinta' && !hiking.value));
     let cover = 0;
     effect(() => {
-      const hidden = tab.value !== 'rutas' && !hiking.value;
+      const hidden = (tab.value === 'medallas' || tab.value === 'cuenta') && !hiking.value;
       clearTimeout(cover);
       if (hidden) cover = window.setTimeout(() => (world.covered = true), 520);
       else world.covered = false;
@@ -386,9 +439,9 @@ export async function boot(canvas: HTMLCanvasElement): Promise<void> {
   });
   effect(() => {
     const at = place.value;
-    if (!at || arrivedAt.value !== null) document.title = 'Pomontaña';
+    if (!at || arrivedAt.value !== null) document.title = 'Tómate';
     else {
-      const what = waiting.value ? 'Descanso terminado' : paused.value ? 'En pausa' : at.segment.kind === 'rest' ? 'Descanso' : 'Caminando';
+      const what = waiting.value ? 'Se acabó lo bueno' : paused.value ? 'En pausa' : at.segment.kind === 'rest' ? 'Respiro' : 'Andando';
       document.title = `${countdown(at.left)} ${what}`;
     }
   });

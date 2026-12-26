@@ -36,8 +36,12 @@ function offline(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   base: './',
+  define: {
+    // El panel de pruebas va con `npm run dev` y con `npm run build:pruebas`, nunca en la versión publicada.
+    __PRUEBAS__: JSON.stringify(command === 'serve' || process.env.VITE_PRUEBAS === '1'),
+  },
   plugins: [api(), offline()],
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
-});
+}));

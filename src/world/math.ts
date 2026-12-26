@@ -52,3 +52,21 @@ export function noise(x: number, y: number): number {
   const bottom = lerp(hash(ix, iy + 1), hash(ix + 1, iy + 1), ux);
   return lerp(top, bottom, uy) * 2 - 1;
 }
+
+export type Keys = readonly (readonly [at: number, value: number])[];
+/** Curva suave que pasa por unas cuantas claves. */
+export function track(keys: Keys, t: number): number {
+  let i = 0;
+  while (i < keys.length - 2 && keys[i + 1]![0] < t) i++;
+  const [t1, b] = keys[i]!;
+  const [t2, c] = keys[i + 1]!;
+  const [t0, a] = keys[i - 1] ?? keys[i]!;
+  const [t3, d] = keys[i + 2] ?? keys[i + 1]!;
+  const span = t2 - t1;
+  const f = clamp((t - t1) / span, 0, 1);
+  const m1 = ((c - a) / (t2 - t0)) * span;
+  const m2 = ((d - b) / (t3 - t1)) * span;
+  const f2 = f * f;
+  const f3 = f2 * f;
+  return (2 * f3 - 3 * f2 + 1) * b + (f3 - 2 * f2 + f) * m1 + (-2 * f3 + 3 * f2) * c + (f3 - f2) * m2;
+}

@@ -24,10 +24,13 @@ const decimals = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
 const integers = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 });
 const clock = new Intl.DateTimeFormat('es-ES', { hour: 'numeric', minute: '2-digit' });
 const day = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+const shortDay = new Intl.DateTimeFormat('es-ES', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export const km = (meters: number) => `${decimals.format(meters / 1000)}\u00a0km`;
 export const hour = (at: number) => clock.format(at);
 export const date = (at: number) => day.format(at);
+/** 26 dic 2026, que es lo que cabe en una medalla */
+export const shortDate = (at: number) => shortDay.format(at);
 
 export const routeFacts = (route: Route) => ({
   time: duration(timelineOf(route).total),
@@ -35,10 +38,9 @@ export const routeFacts = (route: Route) => ({
   climb: `${integers.format(climbOf(route))} m de subida`,
 });
 
-/** «4 tramos de 25 min y 3 paradas para descansar» */
+/** «4 tomates de 25 min y 3 respiros» */
 export function rhythm(route: Route): string {
   const n = route.stops.length;
-  if (n === 1) return `Un solo tramo de ${route.walk} min, sin paradas`;
-  const stops = n - 1 === 1 ? 'una parada' : `${n - 1} paradas`;
-  return `${n} tramos de ${route.walk} min y ${stops} para descansar`;
+  if (n === 1) return `Un tomate de ${route.walk} min. Sin respiro`;
+  return `${n} tomates de ${route.walk} min y ${n === 2 ? 'un respiro' : `${n - 1} respiros`}`;
 }

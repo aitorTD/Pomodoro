@@ -1,0 +1,320 @@
+/**
+ * Cuerpos que se doblan. Se modelan como secciones apiladas, cada una con su
+ * tinte y con los huesos que la mueven, y todo se funde en una sola malla.
+ */
+import * as THREE from 'three';
+import type { Placement, Vec3 } from './geo.ts';
+import { lerp } from './math.ts';
+import { toon } from './toon.ts';
+
+/** Cuánto manda cada hueso: `[['muslo', 0.5], ['pierna', 0.5]]`. */
+export type Grip<B extends string> = B | readonly (readonly [B, number])[];
+
+export interface Ring<B extends string> {
+  /** Posición a lo largo del eje. */
+  at: number;
+  /** Media anchura y medio fondo (o alto, si el eje es z). */
+  r: number | readonly [number, number];
+  /** Desvío del centro respecto al eje: x y la otra coordenada. */
+  off?: readonly [number, number];
+  /** Tinte desde aquí hasta la sección siguiente. */
+  paint?: THREE.ColorRepresentation;
+  grip?: Grip<B>;
+  /** 2 es una elipse; más alto, más cuadrado. */
+  square?: number;
+}
+
+export interface LoftOptions {
+  axis?: 'y' | 'z';
+  sides?: number;
+  /** Secciones intermedias entre dos dadas. */
+  detail?: number;
+  /** Punto por el que pasa el eje. */
+  at?: Vec3;
+  /** Color propio para cada cara, para telas con dibujo. */
+  weave?: (around: number, along: number) => THREE.ColorRepresentation | null;
+  /** Retoca cada punto ya colocado. */
+  shape?: (p: THREE.Vector3) => void;
+}
+
+const color = new THREE.Color();
+const matrix = new THREE.Matrix4();
+const point = new THREE.Vector3();
+const across = new THREE.Vector3();
+const along = new THREE.Vector3();
+
+interface Row {
+  p: Float32Array;
+  color: THREE.Color;
+  grip: [number, number][];
+  /** Filas con la misma forma y distinto color comparten normal. */
+  twin: boolean;
+}
+
+const spline = (a: number, b: number, c: number, d: number, t: number) => {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+};
+
+export class Body<B extends string> {
+  private readonly bones: readonly B[];
+  private readonly position: number[] = [];
+  private readonly normal: number[] = [];
+  private readonly tint: number[] = [];
+  private readonly skinIndex: number[] = [];
+  private readonly skinWeight: number[] = [];
+  private readonly index: number[] = [];
+
+  constructor(bones: readonly B[]) {
+    this.bones = bones;
+  }
+
+  private grips(grip: Grip<B>): [number, number][] {
+    return typeof grip === 'string' ? [[this.bones.indexOf(grip), 1]] : grip.map(([bone, w]) => [this.bones.indexOf(bone), w]);
+  }
+
+  private push(p: THREE.Vector3, n: THREE.Vector3, c: THREE.Color, grip: readonly [number, number][]): number {
+    this.position.push(p.x, p.y, p.z);
+    this.normal.push(n.x, n.y, n.z);
+    this.tint.push(c.r, c.g, c.b);
+    const top = [...grip].sort((a, b) => b[1] - a[1]).slice(0, 4);
+    const total = top.reduce((sum, [, w]) => sum + w, 0) || 1;
+    for (let i = 0; i < 4; i++) {
+      this.skinIndex.push(top[i]?.[0] ?? 0);
+      this.skinWeight.push((top[i]?.[1] ?? 0) / total);
+    }
+    return this.position.length / 3 - 1;
+  }
+
+  /** Un tubo de sección variable que pasa por las secciones dadas. */
+  loft(rings: readonly Ring<B>[], { axis = 'y', sides = 18, detail = 3, at = [0, 0, 0], weave, shape }: LoftOptions = {}): this {
+    let paint: THREE.ColorRepresentation = '#ffffff';
+    let grip = this.grips(this.bones[0]!);
+    const full = rings.map((ring) => {
+      paint = ring.paint ?? paint;
+      grip = ring.grip ? this.grips(ring.grip) : grip;
+      const [a, b] = typeof ring.r === 'number' ? [ring.r, ring.r] : ring.r;
+      return { at: ring.at, a, b, x: ring.off?.[0] ?? 0, o: ring.off?.[1] ?? 0, square: ring.square ?? 2, paint: new THREE.Color(paint), grip };
+    });
+
+    const rows: Row[] = [];
+    const row = (i: number, t: number, twin: boolean, tint: THREE.Color) => {
+      const [r0, r1, r2, r3] = [full[Math.max(0, i - 1)]!, full[i]!, full[Math.min(full.length - 1, i + 1)]!, full[Math.min(full.length - 1, i + 2)]!];
+      const mix = (key: 'at' | 'a' | 'b' | 'x' | 'o' | 'square') => spline(r0[key], r1[key], r2[key], r3[key], t);
+      const [h, a, b, x, o] = [mix('at'), Math.max(0, mix('a')), Math.max(0, mix('b')), mix('x'), mix('o')];
+      const power = 2 / Math.max(1.6, mix('square'));
+      const p = new Float32Array(sides * 3);
+      for (let k = 0; k < sides; k++) {
+        const angle = (k / sides) * Math.PI * 2;
+        const cos = Math.cos(angle);
+        const sin = Math.sin(angle);
+        const u = x + Math.sign(cos) * Math.abs(cos) ** power * a;
+        const v = o + Math.sign(sin) * Math.abs(sin) ** power * b;
+        if (axis === 'y') point.set(at[0] + u, at[1] + h, at[2] + v);
+        else point.set(at[0] + u, at[1] + v, at[2] + h);
+        shape?.(point);
+        p.set([point.x, point.y, point.z], k * 3);
+      }
+      const held = new Map<number, number>();
+      for (const [bone, w] of r1.grip) held.set(bone, w * (1 - t));
+      for (const [bone, w] of r2.grip) held.set(bone, (held.get(bone) ?? 0) + w * t);
+      rows.push({ p, color: tint, grip: [...held].filter(([, w]) => w > 0.001), twin });
+    };
+    full.forEach((ring, i) => {
+      const before = full[i - 1];
+      if (before && !before.paint.equals(ring.paint)) row(i, 0, false, before.paint);
+      row(i, 0, !!before && !before.paint.equals(ring.paint), ring.paint);
+      if (i < full.length - 1) for (let k = 1; k <= detail; k++) row(i, k / (detail + 1), false, ring.paint);
+    });
+
+    // Sentido de las caras: hacia fuera tanto si se modela de arriba abajo como al revés.
+    const rising = full.at(-1)!.at > full[0]!.at;
+    const out = (axis === 'y') === rising ? 1 : -1;
+    const get = (r: number, k: number, v: THREE.Vector3) => v.fromArray(rows[r]!.p, ((k + sides) % sides) * 3);
+    const normals = rows.map((_, r) => {
+      let lo = r - 1;
+      let hi = r + 1;
+      if (rows[r]!.twin) lo--;
+      if (rows[r + 1]?.twin) hi++;
+      lo = Math.max(0, lo);
+      hi = Math.min(rows.length - 1, hi);
+      return Array.from({ length: sides }, (_, k) => {
+        get(hi, k, along).sub(get(lo, k, point));
+        get(r, k + 1, across).sub(get(r, k - 1, point));
+        const n = new THREE.Vector3().crossVectors(along, across).multiplyScalar(out);
+        if (n.lengthSq() < 1e-12) {
+          // En la punta del tubo no hay vuelta que medir: mira a lo largo del eje.
+          const end = r < rows.length / 2 ? -1 : 1;
+          return axis === 'y' ? n.set(0, rising ? end : -end, 0) : n.set(0, 0, rising ? end : -end);
+        }
+        return n.normalize();
+      });
+    });
+
+    if (weave) {
+      for (let r = 0; r < rows.length - 1; r++) {
+        if (rows[r + 1]!.twin) continue;
+        for (let k = 0; k < sides; k++) {
+          const c = weave(k, r);
+          const tint = c ? color.set(c).clone() : rows[r]!.color;
+          const corner = (rr: number, kk: number) => this.push(get(rr, kk, point), normals[rr]![(kk + sides) % sides]!, tint, rows[rr]!.grip);
+          this.quad(corner(r, k), corner(r, k + 1), corner(r + 1, k), corner(r + 1, k + 1), out);
+        }
+      }
+      return this;
+    }
+    const start = this.position.length / 3;
+    rows.forEach((data, r) => {
+      for (let k = 0; k < sides; k++) this.push(get(r, k, point), normals[r]![k]!, data.color, data.grip);
+    });
+    for (let r = 0; r < rows.length - 1; r++) {
+      if (rows[r + 1]!.twin) continue;
+      for (let k = 0; k < sides; k++) {
+        const next = (k + 1) % sides;
+        this.quad(start + r * sides + k, start + r * sides + next, start + (r + 1) * sides + k, start + (r + 1) * sides + next, out);
+      }
+    }
+    return this;
+  }
+
+  private quad(a: number, b: number, c: number, d: number, out: number): void {
+    if (out > 0) this.index.push(a, c, b, b, c, d);
+    else this.index.push(a, b, c, b, d, c);
+  }
+
+  /** Suma una pieza rígida, o repartida si `grip` es una función de la posición. */
+  add(geo: THREE.BufferGeometry, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), { at = [0, 0, 0], rot = [0, 0, 0], scale = 1, top }: Placement = {}): this {
+    const s: Vec3 = typeof scale === 'number' ? [scale, scale, scale] : scale;
+    geo.applyMatrix4(matrix.compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...s)));
+    geo.computeBoundingBox();
+    const { min, max } = geo.boundingBox!;
+    const p = geo.attributes.position!;
+    const n = geo.attributes.normal!;
+    const low = new THREE.Color(paint);
+    const high = new THREE.Color(top ?? paint);
+    const start = this.position.length / 3;
+    const fixed = typeof grip === 'function' ? null : this.grips(grip);
+    for (let i = 0; i < p.count; i++) {
+      point.fromBufferAttribute(p, i);
+      across.fromBufferAttribute(n, i);
+      color.copy(low).lerp(high, top ? (point.y - min.y) / (max.y - min.y || 1) : 0);
+      this.push(point, across, color, fixed ?? this.grips((grip as (p: THREE.Vector3) => Grip<B>)(point)));
+    }
+    if (geo.index) for (let i = 0; i < geo.index.count; i++) this.index.push(start + geo.index.getX(i));
+    else for (let i = 0; i < p.count; i++) this.index.push(start + i);
+    geo.dispose();
+    return this;
+  }
+
+  ball(radius: number, paint: THREE.ColorRepresentation, grip: Grip<B>, place?: Placement, detail = 12): this {
+    return this.add(new THREE.SphereGeometry(radius, detail, Math.max(5, Math.round(detail * 0.75))), paint, grip, place);
+  }
+
+  tube(top: number, bottom: number, height: number, paint: THREE.ColorRepresentation, grip: Grip<B>, place?: Placement, sides = 12): this {
+    return this.add(new THREE.CylinderGeometry(top, bottom, height, sides), paint, grip, place);
+  }
+
+  ring(radius: number, thick: number, paint: THREE.ColorRepresentation, grip: Grip<B>, place?: Placement, arc = Math.PI * 2): this {
+    return this.add(new THREE.TorusGeometry(radius, thick, 8, 24, arc), paint, grip, place);
+  }
+
+  /** Un cordón que pasa por varios puntos. */
+  cord(points: readonly Vec3[], radius: number, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), flat = 1): this {
+    const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
+    const geo = new THREE.TubeGeometry(curve, points.length * 5, radius, 8);
+    if (flat !== 1) {
+      // Una cinta: se aplasta hacia su propio centro en la dirección que mira al cuerpo.
+      const p = geo.attributes.position!;
+      const rows = points.length * 5 + 1;
+      for (let r = 0; r < rows; r++) {
+        curve.getPointAt(r / (rows - 1), along);
+        for (let k = 0; k < 9; k++) {
+          const i = r * 9 + k;
+          p.setZ(i, lerp(along.z, p.getZ(i), flat));
+        }
+      }
+      geo.computeVertexNormals();
+    }
+    return this.add(geo, paint, grip);
+  }
+
+  build(): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(this.tint, 3));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.skinIndex, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.skinWeight, 4));
+    geo.setIndex(this.index);
+    return geo;
+  }
+}
+
+/** Huesos con nombre, colocados en coordenadas del cuerpo en reposo. */
+export type Rig<B extends string> = Record<B, THREE.Bone>;
+
+export function skeleton<B extends string>(plan: readonly (readonly [bone: B, parent: B | null, at: Vec3])[], root: THREE.Object3D): Rig<B> {
+  const rig = {} as Rig<B>;
+  const places = new Map<B, Vec3>();
+  for (const [name, parent, at] of plan) {
+    const bone = new THREE.Bone();
+    const from = parent ? places.get(parent)! : [0, 0, 0];
+    bone.position.set(at[0] - from[0]!, at[1] - from[1]!, at[2] - from[2]!);
+    (parent ? rig[parent] : root).add(bone);
+    rig[name] = bone;
+    places.set(name, at);
+  }
+  return rig;
+}
+
+export function skinned<B extends string>(geo: THREE.BufferGeometry, rig: Rig<B>, order: readonly B[], places: readonly Vec3[]): THREE.SkinnedMesh {
+  const mesh = new THREE.SkinnedMesh(geo, toon());
+  // La postura de reposo es la del plano, sin depender de cómo esté puesto ahora.
+  const inverses = places.map((p) => new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]));
+  mesh.bind(new THREE.Skeleton(order.map((name) => rig[name]), inverses), new THREE.Matrix4());
+  mesh.castShadow = true;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/* ------------------------------------------------------------------ */
+/* Dos huesos que llegan a un punto                                     */
+/* ------------------------------------------------------------------ */
+
+const reach = new THREE.Vector3();
+const bend = new THREE.Vector3();
+const middle = new THREE.Vector3();
+const X = new THREE.Vector3();
+const Y = new THREE.Vector3();
+const Z = new THREE.Vector3();
+const basis = new THREE.Matrix4();
+
+/** Gira un hueso que en reposo cuelga hacia -y para que apunte de `from` a `to`. */
+function aim(from: THREE.Vector3, to: THREE.Vector3, side: THREE.Vector3, out: THREE.Quaternion): void {
+  Y.subVectors(from, to).normalize();
+  Z.crossVectors(side, Y).normalize();
+  X.crossVectors(Y, Z);
+  out.setFromRotationMatrix(basis.makeBasis(X, Y, Z));
+}
+
+/**
+ * Coloca muslo y pierna (o brazo y antebrazo) para que el extremo toque
+ * `target`. `front` es hacia dónde sale la rodilla; con `-front`, el codo.
+ */
+export function solve(joint: THREE.Vector3, target: THREE.Vector3, upper: number, lower: number, front: THREE.Vector3, flip: 1 | -1, outUpper: THREE.Quaternion, outLower: THREE.Quaternion): void {
+  reach.subVectors(target, joint);
+  const full = upper + lower;
+  // Nunca del todo recta: así la articulación no da tirones al estirarse.
+  const d = Math.min(Math.max(reach.length(), Math.abs(upper - lower) + 0.02), full * 0.996);
+  reach.normalize();
+  bend.copy(front).addScaledVector(reach, -front.dot(reach)).normalize();
+  const cos = (upper * upper + d * d - lower * lower) / (2 * upper * d);
+  const sin = Math.sqrt(Math.max(0, 1 - cos * cos));
+  middle.copy(joint).addScaledVector(reach, upper * cos).addScaledVector(bend, upper * sin);
+  const side = across.crossVectors(bend, reach).multiplyScalar(flip).normalize();
+  aim(joint, middle, side, outUpper);
+  point.copy(joint).addScaledVector(reach, d);
+  aim(middle, point, side, outLower);
+}

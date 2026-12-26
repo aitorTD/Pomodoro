@@ -1,4 +1,5 @@
 /** Contrato entre el cliente y el servidor. */
+import type { Look } from './look.ts';
 import type { RouteId } from './routes.ts';
 
 export interface User {
@@ -18,6 +19,12 @@ export interface Hike {
 export interface SessionResponse {
   user: User | null;
   hikes: Hike[];
+  /** Cómo viste a su senderista, si ya lo ha guardado alguna vez. */
+  look: Look | null;
+}
+
+export interface LookResponse {
+  look: Look;
 }
 
 export interface SyncResponse {
