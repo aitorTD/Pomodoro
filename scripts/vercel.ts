@@ -63,10 +63,12 @@ write('config.json', {
       },
       continue: true,
     },
-    { src: '/assets/.*', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true },
     ...(accounts ? [{ src: '/api/.*', dest: '/api' }] : []),
     { handle: 'filesystem' },
     { src: '/(?:api|assets)/.*', status: 404 },
     { src: '/.*', dest: '/index.html' },
+    // Solo los que existen: un 404 guardado un año estropearía la siguiente versión.
+    { handle: 'hit' },
+    { src: '/assets/.*', headers: { 'cache-control': 'public, max-age=31536000, immutable' }, continue: true, important: true },
   ],
 });
