@@ -1,6 +1,7 @@
 /** Paletas, relieve y vegetación de cada ruta. */
 import type { RouteId } from '../../shared/routes.ts';
 import { noise, smooth } from './math.ts';
+import type { Fowl } from './fauna.ts';
 import type { PropName } from './props.ts';
 
 /** La luz en un momento de la ruta. Se mezcla de una clave a la siguiente. */
@@ -72,7 +73,11 @@ export interface Biome {
   scatter: Scatter[];
   far: Ridge[];
   drift: { kind: 'leaves' | 'snow' | 'pollen' | 'dust'; colors: string[]; count: number } | null;
-  birds: string | null;
+  /** Aves que sobrevuelan la ruta, con el color de su pluma. */
+  birds: readonly [Fowl, string] | null;
+  /** Hasta qué parte de la ruta, de 0 a 1, hay ovejas. */
+  sheep?: number;
+  butterflies?: readonly string[];
   sea?: { level: number; color: string; light: string };
   /** Curvatura del horizonte. En la costa es menor, para ver más mar. */
   bend?: number;
@@ -125,7 +130,9 @@ export const BIOMES: Record<RouteId, Biome> = {
       { shape: 'hills', color: '#6f9276', lit: '#a0ae78', height: 27, haze: 0.2 },
     ],
     drift: { kind: 'pollen', colors: ['#fffbe8', '#fff1c0'], count: 80 },
-    birds: '#2d454c',
+    birds: ['buitre', '#4d4038'],
+    sheep: 1,
+    butterflies: ['#fdf6e0', '#f2b54a', '#8fb6dd', '#fdf6e0', '#e88f5f'],
     water: { color: '#5e9fae', light: '#d3ebe6' },
   },
   hayedo: {
@@ -196,7 +203,8 @@ export const BIOMES: Record<RouteId, Biome> = {
       { shape: 'hills', color: '#7d9f90', lit: '#a9b48c', height: 27, haze: 0.28, gap: true },
     ],
     drift: null,
-    birds: '#fbf7ea',
+    birds: ['gaviota', '#fbf7ea'],
+    butterflies: ['#f2b54a', '#fdf6e0', '#c9a3dc'],
     sea: { level: 2, color: '#2c8299', light: '#86c8c4' },
     bend: 0.0009,
     water: { color: '#2c8299', light: '#86c8c4' },
@@ -235,7 +243,9 @@ export const BIOMES: Record<RouteId, Biome> = {
       { shape: 'hills', color: '#4f7076', lit: '#7f9582', height: 38, haze: 0.18 },
     ],
     drift: null,
-    birds: '#22384a',
+    birds: ['buitre', '#463c3a'],
+    sheep: 0.45,
+    butterflies: ['#8fb6dd', '#fdf6e0', '#e88f5f'],
     water: { color: '#3b8196', light: '#a9d0cc' },
   },
   barrancos: {
@@ -274,7 +284,7 @@ export const BIOMES: Record<RouteId, Biome> = {
       { shape: 'mesas', color: '#974f42', lit: '#c97c58', height: 32, haze: 0.16 },
     ],
     drift: { kind: 'dust', colors: ['#fbe6c4'], count: 50 },
-    birds: '#4a2f3c',
+    birds: ['buitre', '#54392f'],
     water: { color: '#5f96a0', light: '#dfe8d8' },
   },
   cumbre: {

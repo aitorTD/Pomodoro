@@ -4,12 +4,13 @@ import type { Look } from '../../shared/look.ts';
 import type { Route } from '../../shared/routes.ts';
 import { WALK_SPEED } from '../../shared/timeline.ts';
 import type { Place } from '../../shared/timeline.ts';
-import { Birds, drift, FarLand, Mood, Sky } from './backdrop.ts';
+import { drift, FarLand, Mood, Sky } from './backdrop.ts';
 import { BIOMES } from './biomes.ts';
 import type { Scatter } from './biomes.ts';
 import { Companion } from './companion.ts';
 import { Dog } from './dog.ts';
 import { Beam, Fabric, Fire, smoke, spout, trough } from './effects.ts';
+import { Birds, Butterflies, Ducks, Flock } from './fauna.ts';
 import { HAUL, Hiker, seatBack } from './hiker.ts';
 import type { Pose } from './hiker.ts';
 import { signboard } from './landmarks.ts';
@@ -76,6 +77,9 @@ export class TrailScene {
   private readonly sky: Sky;
   private readonly far: FarLand;
   private readonly birds: Birds | null;
+  private readonly flock: Flock | null;
+  private readonly butterflies: Butterflies | null;
+  private readonly ducks: Ducks[] = [];
   private readonly drift: THREE.Points | null;
   private readonly sun = new THREE.DirectionalLight();
   private readonly ambient = new THREE.HemisphereLight();
@@ -126,7 +130,9 @@ export class TrailScene {
     this.scene.fog = this.fog;
     this.sky = new Sky(biome.camSide * SUN_SIDE);
     this.far = new FarLand(biome.far, route.id.length * 13 + 3, biome.camSide);
-    this.birds = biome.birds ? new Birds(biome.birds) : null;
+    this.birds = biome.birds ? new Birds(...biome.birds) : null;
+    this.flock = biome.sheep ? new Flock(this.trail, biome.sheep) : null;
+    this.butterflies = biome.butterflies ? new Butterflies(this.trail, biome.butterflies) : null;
     this.drift = drift(biome, this.pixelScale);
     this.ground = groundMaterial(biome);
 
@@ -142,6 +148,8 @@ export class TrailScene {
 
     this.scene.add(this.sky.group, this.far.mesh, this.sun, this.sun.target, this.ambient);
     if (this.birds) this.scene.add(this.birds.mesh);
+    if (this.flock) this.scene.add(this.flock.group);
+    if (this.butterflies) this.scene.add(this.butterflies.mesh);
     if (this.drift) this.scene.add(this.drift);
 
     for (let i = 0; i < SLOTS; i++) {
@@ -243,7 +251,10 @@ export class TrailScene {
       const { water } = this.trail.biome;
       const disc = new THREE.Mesh(new THREE.RingGeometry(0.01, mark.pool.r, 48, 9).rotateX(-Math.PI / 2), this.water(water.color, water.light, { rim: mark.pool.r, calm: 1 }));
       disc.position.set(mark.pool.x, mark.pool.y, mark.pool.z);
-      group.add(disc);
+      const ducks = new Ducks(new THREE.Vector3(mark.pool.x - mark.pool.r * 0.36, mark.pool.y, mark.pool.z - 1.5));
+      this.ducks.push(ducks);
+      group.add(disc, ducks.group);
+      moves.push((time) => ducks.update(time));
     }
     if (mark.boat) {
       const boat = drawn(mark.boat.geo);
@@ -499,7 +510,13 @@ export class TrailScene {
     world.uClear.value = 1;
     this.sky.update(this.mood, this.camera);
     this.far.update(this.mood, this.camera, this.sky.sunDirection, s * 0.00006);
-    this.birds?.update(time, hiker.root.position);
+    this.birds?.update(dt, time, hiker.root.position, this.camera, this.fog.color);
+    this.flock?.update(dt, time, s, this.origin, this.feet);
+    // De noche duermen.
+    if (this.butterflies) {
+      this.butterflies.mesh.visible = this.dark < 0.35;
+      this.butterflies.update(time, s, this.origin);
+    }
     if (this.sea) this.sea.position.set(hiker.root.position.x + 60, trail.biome.sea!.level - this.origin.y, hiker.root.position.z);
     this.fresh = false;
   }
@@ -526,7 +543,7 @@ export class TrailScene {
       const { seat, dog: bed, pack } = view.halt.mark;
       camp = {
         seat: nook(seat.x, seat.z, seat.yaw), pack: nook(pack.x, pack.z, 0).at, bed: nook(bed.x, bed.z, bed.yaw), party: nook(2.5, -1, -Math.PI / 2),
-        beg: (seat.dangle ? [-0.48, -0.12] : [-0.5, 0.56]) as [number, number],
+        beg: (seat.dangle ? [-0.56, -0.1] : [-0.5, 0.56]) as [number, number],
       };
     }
     pal.update(dt, {
@@ -674,6 +691,10 @@ export class TrailScene {
     this.hiker.dispose();
     this.dog.dispose();
     this.drift?.geometry.dispose();
+    this.birds?.dispose();
+    this.flock?.dispose();
+    this.butterflies?.dispose();
+    this.ducks.forEach((ducks) => ducks.dispose());
   }
 }
 

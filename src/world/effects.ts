@@ -44,7 +44,7 @@ export class Fire {
           float h = vP.y / 1.25;
           float n = texture2D(uBrush, vec2(vP.x * 0.34, vP.y * 0.27 - uTime * 0.62)).r - 0.5;
           float m = texture2D(uBrush, vec2(vP.x * 0.8 + 0.3, vP.y * 0.5 - uTime * 1.05)).r - 0.5;
-          float x = vP.x + (n * 0.75 + m * 0.3) * h + sin(uTime * 2.3 + h * 4.0) * 0.05 * h;
+          float x = vP.x + (n * 0.46 + m * 0.2) * min(h, 1.1) + sin(uTime * 2.3 + h * 4.0) * 0.05 * h;
           // Tres lenguas: la de en medio, más alta.
           float body = -1.0;
           for (int i = 0; i < 3; i++) {
