@@ -319,12 +319,12 @@ const events: HikeEvents = {
     if (done.kind === 'walk') {
       sounds.rest();
       haptic([30, 60, 30]);
-      announce(`Parada: ${done.stop.name}`, `${done.stop.rest} min de respiro. ${done.stop.tip}`);
+      announce(`Descanso de ${done.stop.rest} min`, done.stop.tip);
     } else {
       sounds.resume();
       haptic([20, 50, 20, 50, 40]);
-      if (paused.value) announce('Se acabó el respiro', 'El camino te espera.');
-      else if (next) announce('Otra vez en marcha', `Siguiente parada: ${next.stop.name}.`);
+      if (paused.value) announce('Descanso terminado', 'Vuelve a la app para seguir.');
+      else if (next) announce('Descanso terminado', `Empieza el tramo ${next.index + 1}. Vas hacia ${next.stop.the}.`);
     }
     if (!paused.value) ambienceForPlace();
   },
@@ -335,7 +335,7 @@ const events: HikeEvents = {
     haptic([40, 60, 40, 60, 120]);
     void keepAwake(false);
     const route = ROUTES.find((r) => r.id === hike.routeId)!;
-    announce(`Has llegado: ${route.name}`, `Medalla ${route.medal}. Sudada.`);
+    announce('Ruta terminada', `Has conseguido la ${route.medal.toLowerCase()}.`);
     // Primero se ve la celebración; luego sube la medalla.
     setTimeout(() => (sheet.value = { kind: 'arrival', routeId: hike.routeId, first }), calm.matches ? 400 : 3400);
   },
@@ -439,9 +439,9 @@ export async function boot(canvas: HTMLCanvasElement): Promise<void> {
   });
   effect(() => {
     const at = place.value;
-    if (!at || arrivedAt.value !== null) document.title = 'Tómate';
+    if (!at || arrivedAt.value !== null) document.title = 'Tramo';
     else {
-      const what = waiting.value ? 'Se acabó lo bueno' : paused.value ? 'En pausa' : at.segment.kind === 'rest' ? 'Respiro' : 'Andando';
+      const what = waiting.value ? 'Descanso terminado' : paused.value ? 'En pausa' : at.segment.kind === 'rest' ? 'Descanso' : `Tramo ${at.segment.index + 1}`;
       document.title = `${countdown(at.left)} ${what}`;
     }
   });

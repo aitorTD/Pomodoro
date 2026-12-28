@@ -33,12 +33,12 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
   } catch {
-    throw new ApiError('No hay conexión con el servidor. Revisa tu red y prueba otra vez.', 0);
+    throw new ApiError('No hay conexión. Revisa tu red y prueba otra vez.', 0);
   }
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok || !data) {
     const { error, field } = (data ?? {}) as Partial<ErrorResponse>;
-    throw new ApiError(error ?? 'Al servidor le ha dado una pájara. Prueba otra vez en un momento.', response.ok ? 0 : response.status, field);
+    throw new ApiError(error ?? 'Ha fallado el servidor. Prueba otra vez en un momento.', response.ok ? 0 : response.status, field);
   }
   return data as T;
 }

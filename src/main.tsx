@@ -13,7 +13,7 @@ import { Account, Home, Hud, Medals, Sheets } from './ui/screens.tsx';
 
 const TABS: [Tab, string, () => preact.JSX.Element][] = [
   ['rutas', 'Rutas', RouteIcon],
-  ['pinta', 'Pinta', LookIcon],
+  ['pinta', 'Personaje', LookIcon],
   ['medallas', 'Medallas', MedalIcon],
   ['cuenta', 'Cuenta', AccountIcon],
 ];

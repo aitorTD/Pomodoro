@@ -50,7 +50,7 @@ function Masthead() {
   const ref = useInset<HTMLElement>('top');
   return (
     <header ref={ref} class="cabecera">
-      <h1 class="logo">Tómate</h1>
+      <h1 class="logo">Tramo</h1>
     </header>
   );
 }
@@ -58,15 +58,15 @@ function Masthead() {
 function Welcome({ onSkip }: { onSkip: () => void }) {
   return (
     <div class="saludo">
-      <h2>Trabajar cansa. Andando, menos.</h2>
-      <p>Un tomate son 25 minutos: tú trabajas y alguien anda por ti. En las paradas descansáis los dos.</p>
+      <h2>Trabaja 25 minutos y avanza un tramo</h2>
+      <p>Elige una ruta de montaña. Tu personaje camina mientras trabajas y se sienta cuando te toca descansar.</p>
       {accounts ? (
         <>
           <div class="acciones">
             <button class="boton" onClick={auth('register')}>Crear cuenta</button>
-            <button class="boton claro" onClick={auth('login')}>Ya tengo cuenta</button>
+            <button class="boton claro" onClick={auth('login')}>Iniciar sesión</button>
           </div>
-          <button class="enlace" onClick={onSkip}>Probar sin cuenta</button>
+          <button class="enlace" onClick={onSkip}>Continuar sin cuenta</button>
         </>
       ) : (
         <div class="acciones"><button class="boton" onClick={onSkip}>Elegir una ruta</button></div>
@@ -119,7 +119,7 @@ function RoutePicker() {
       </div>
 
       <button class="boton salir-a-andar" onClick={() => void startHike()} disabled={!ready.value}>
-        {record ? 'Volver a andarla' : 'Echar a andar'}
+        {record ? 'Repetir la ruta' : 'Empezar la ruta'}
       </button>
     </>
   );
@@ -164,17 +164,22 @@ export function Hud() {
   const stopped = paused.value;
 
   const state = arrived ? 'Has llegado'
-    : waiting.value ? 'Se acabó lo bueno'
+    : waiting.value ? 'Descanso terminado'
     : stopped ? 'En pausa'
-    : resting ? 'Respiro'
-    : n === 1 ? 'Tomate único' : `Tomate ${segment.index + 1} de ${n}`;
+    : resting ? 'Descanso'
+    : `Tramo ${segment.index + 1} de ${n}`;
 
-  const headline = arrived || (resting && !waiting.value) ? segment.stop.name : `Rumbo ${toward(segment.stop.the)}`;
+  const headline = arrived || (resting && !waiting.value) ? segment.stop.name : `Hacia ${segment.stop.the}`;
+
+  const detail = arrived ? `${duration(at.walked)} de trabajo`
+    : waiting.value ? 'Pulsa el botón cuando quieras seguir.'
+    : resting ? segment.stop.tip
+    : `La ruta termina a las ${hour(eta.value)}`;
 
   return (
     <div class={`marcha ${dark.value ? 'noche' : ''} ${quiet.value && !stopped && !resting ? 'calma' : ''} ${arrived ? 'llegada' : ''}`}>
       <header class="marcha-cabecera">
-        <button class="redondo discreto" onClick={() => (sheet.value = { kind: 'exit' })} aria-label="Dejar la ruta" disabled={arrived}>
+        <button class="redondo discreto" onClick={() => (sheet.value = { kind: 'exit' })} aria-label="Salir de la ruta" disabled={arrived}>
           <CloseIcon />
         </button>
         <SoundButton />
@@ -191,9 +196,9 @@ export function Hud() {
           </div>
           <div class="marcha-texto" key={`${segment.kind}${segment.index}`}>
             <h2>{headline}</h2>
-            <p>{arrived ? 'Y sin mirar el móvil. Casi.' : resting ? segment.stop.tip : `Llegas a las ${hour(eta.value)}. Sin pausas, claro.`}</p>
+            <p>{detail}</p>
           </div>
-          <button class="redondo mando" onClick={toggleHike} disabled={arrived} aria-label={stopped ? 'Seguir andando' : 'Pausar'}>
+          <button class="redondo mando" onClick={toggleHike} disabled={arrived} aria-label={stopped ? 'Continuar la ruta' : 'Pausar la ruta'}>
             {stopped ? <PlayIcon /> : <PauseIcon />}
           </button>
         </div>
@@ -203,6 +208,7 @@ export function Hud() {
   );
 }
 
+/** «al faro», «a la cumbre» */
 const toward = (the: string) => (the.startsWith('el ') ? `al ${the.slice(3)}` : `a ${the}`);
 
 function SoundButton() {
@@ -228,9 +234,9 @@ function NotifyHint() {
   return (
     <div class="sugerencia">
       <BellIcon />
-      <p>¿Te aviso en cada parada?</p>
-      <button onClick={() => { close(); void turnOnNotices(); }}>Sí, avisa</button>
-      <button class="no" onClick={close}>Ya miro yo</button>
+      <p>Recibe un aviso al terminar cada tramo.</p>
+      <button onClick={() => { close(); void turnOnNotices(); }}>Activar avisos</button>
+      <button class="no" onClick={close}>Ahora no</button>
     </div>
   );
 }
@@ -238,7 +244,7 @@ function NotifyHint() {
 async function turnOnNotices(): Promise<void> {
   const granted = await askToNotify();
   change({ notify: granted });
-  if (!granted) say('El navegador tiene los avisos bloqueados. Actívalos en sus ajustes.');
+  if (!granted) say('Tu navegador bloquea los avisos de esta web. Permítelos en sus ajustes.');
 }
 
 /* ------------------------------------------------------------------ */
@@ -251,7 +257,7 @@ export function Medals() {
     <div class="pantalla">
       <header>
         <h1>Medallas</h1>
-        <p>{won.size === 0 ? 'Vitrina en blanco. Muy minimalista.' : won.size === ROUTES.length ? 'Las seis. Ya puedes presumir en el ascensor.' : `Tienes ${won.size} de ${ROUTES.length}. El resto, a pie.`}</p>
+        <p>{won.size === 0 ? 'Termina una ruta para conseguir su medalla.' : won.size === ROUTES.length ? `Tienes las ${ROUTES.length}. No quedan más.` : `Tienes ${won.size} de ${ROUTES.length}.`}</p>
       </header>
       <ul class="vitrina">
         {ROUTES.map((route, i) => {
@@ -265,10 +271,10 @@ export function Medals() {
                   choose(i);
                   tab.value = 'rutas';
                 }
-              }} aria-label={record ? `${route.medal}, ver medalla` : `${route.medal}, sin conseguir. Ir a ${route.name}`}>
+              }} aria-label={record ? `${route.medal}, conseguida. Verla de cerca` : `${route.medal}, sin conseguir. Ir a la ruta`}>
                 <MedalArt id={route.id} earned={!!record} />
-                <strong>{record ? route.medal : route.name}</strong>
-                <span>{record ? (record.count === 1 ? 'Ganada' : `Ganada ${record.count} veces`) : routeFacts(route).time}</span>
+                <strong>{route.name}</strong>
+                <span>{record ? (record.count === 1 ? 'Conseguida' : `Conseguida ${record.count} veces`) : routeFacts(route).time}</span>
               </button>
             </li>
           );
@@ -291,32 +297,32 @@ export function Account() {
     <div class="pantalla">
       <header>
         <h1>{me ? me.name : 'Cuenta'}</h1>
-        <p>{me ? me.email : accounts ? 'Con cuenta, tus medallas te siguen a cualquier dispositivo. Pesan poco.' : 'Tus medallas se guardan en este dispositivo. No lo tires al río.'}</p>
+        <p>{me ? me.email : accounts ? 'Crea una cuenta para ver tus medallas y tu personaje en otros dispositivos.' : 'Tus medallas y tu personaje se guardan en este navegador.'}</p>
       </header>
 
       {accounts && !me && (
         <div class="acciones">
           <button class="boton" onClick={auth('register')}>Crear cuenta</button>
-          <button class="boton claro" onClick={auth('login')}>Entrar</button>
+          <button class="boton claro" onClick={auth('login')}>Iniciar sesión</button>
         </div>
       )}
 
       {done.length > 0 && (
         <dl class="cuentas">
           <div><dt>{done.length === 1 ? 'Ruta terminada' : 'Rutas terminadas'}</dt><dd>{done.length}</dd></div>
-          <div><dt>Trabajado</dt><dd>{duration(time)}</dd></div>
-          <div><dt>Andado sin levantarte</dt><dd>{km((time / 1000) * WALK_SPEED)}</dd></div>
+          <div><dt>Tiempo de trabajo</dt><dd>{duration(time)}</dd></div>
+          <div><dt>Distancia recorrida</dt><dd>{km((time / 1000) * WALK_SPEED)}</dd></div>
         </dl>
       )}
 
       <h2>Ajustes</h2>
       <div class="ajustes">
-        <Toggle name="sound" title="Sonido" detail="El del camino, y campanas en cada parada" />
-        <Toggle name="autoResume" title="Seguir solo tras el respiro" detail="Apagado, el camino te espera. No tiene prisa" />
+        <Toggle name="sound" title="Sonido" detail="Ambiente de la ruta y campanas en cada parada" />
+        <Toggle name="autoResume" title="Continuar automáticamente" detail="Al terminar un descanso empieza el siguiente tramo" />
         {canNotify && (
-          <Toggle name="notify" title="Avisos" detail="En cada parada, aunque estés en otra ventana" on={settings.value.notify && Notification.permission === 'granted'} onChange={(on) => (on ? turnOnNotices() : change({ notify: false }))} />
+          <Toggle name="notify" title="Avisos" detail="Al terminar cada tramo y cada descanso, si estás en otra ventana" on={settings.value.notify && Notification.permission === 'granted'} onChange={(on) => (on ? turnOnNotices() : change({ notify: false }))} />
         )}
-        <Toggle name="saver" title="Ahorro de batería" detail="Menos detalle, más autonomía" />
+        <Toggle name="saver" title="Ahorro de batería" detail="La imagen pierde nitidez y fluidez" />
       </div>
 
       {!installed && installable.value && <button class="boton claro ancho" onClick={() => void install()}>Instalar la app</button>}
@@ -326,7 +332,7 @@ export function Account() {
           leaving.value = true;
           try {
             await logout();
-            say('Sesión cerrada. El monte no cierra.');
+            say('Sesión cerrada.');
           } catch (error) {
             say((error as Error).message);
           }
@@ -378,7 +384,7 @@ export function Sheets() {
         <BottomSheet label={route.medal} onClose={close} class="premio">
           <MedalSpin id={route.id} back={shortDate(record.first)} />
           <h2>{route.medal}</h2>
-          <p>{route.name}, {record.count === 1 ? `el ${date(record.first)}. Una vez, de momento.` : `${record.count} veces. La primera, el ${date(record.first)}.`}</p>
+          <p>{record.count === 1 ? `Conseguida el ${date(record.first)}.` : `Conseguida ${record.count} veces. La primera, el ${date(record.first)}.`}</p>
           <div class="acciones"><button class="boton claro" onClick={goBack}>Cerrar</button></div>
         </BottomSheet>
       );
@@ -392,6 +398,7 @@ function Arrival({ routeId, first, onClose }: { routeId: keyof typeof ROUTE_BY_I
   const route = ROUTE_BY_ID[routeId];
   const count = medals.value.get(routeId)?.count ?? 1;
   const goal = route.stops.at(-1)!;
+  const guest = accounts && !user.value;
   const leave = (then?: () => void) => () => {
     onClose();
     void leaveHike().then(then);
@@ -399,19 +406,19 @@ function Arrival({ routeId, first, onClose }: { routeId: keyof typeof ROUTE_BY_I
   return (
     <BottomSheet label="Ruta terminada" onClose={leave()} dismissible={false} class="premio">
       <MedalSpin id={routeId} back={shortDate(arrivedAt.value ?? Date.now())} />
-      <h2>{first ? `Medalla ${route.medal}` : `${route.medal}, otra vez`}</h2>
+      <h2>{route.medal}</h2>
       <p>
-        Has llegado {toward(goal.the)} tras {duration(timelineOf(route).walkTotal)} de trabajo.
-        {first ? ' Y sin mancharte las botas.' : ` Van ${count} veces. Ya te conocen.`}
+        Has trabajado {duration(timelineOf(route).walkTotal)} y has llegado {toward(goal.the)}.
+        {guest ? ' Crea una cuenta para ver la medalla en todos tus dispositivos.' : first ? ' Ahora te toca caminar a ti.' : ` Ya has hecho esta ruta ${count} veces.`}
       </p>
-      {user.value || !accounts ? (
+      {!guest ? (
         <div class="acciones">
           <button class="boton" onClick={leave(() => (tab.value = 'medallas'))}>Ver mis medallas</button>
           <button class="boton claro" onClick={leave()}>Elegir otra ruta</button>
         </div>
       ) : (
         <div class="acciones">
-          <button class="boton" onClick={leave(auth('register'))}>Crear cuenta para guardarla</button>
+          <button class="boton" onClick={leave(auth('register'))}>Crear cuenta</button>
           <button class="boton claro" onClick={leave()}>Elegir otra ruta</button>
         </div>
       )}
@@ -422,12 +429,12 @@ function Arrival({ routeId, first, onClose }: { routeId: keyof typeof ROUTE_BY_I
 function Exit({ onClose }: { onClose: () => void }) {
   const at = place.value;
   return (
-    <BottomSheet label="Dejar la ruta" onClose={onClose}>
-      <h2>¿Te rajas?</h2>
-      <p>{at && at.walked > 60_000 ? `Llevas ${duration(at.walked)} de camino. Si te vas ahora, no hay medalla.` : 'Si te vas ahora, no hay medalla.'}</p>
+    <BottomSheet label="Salir de la ruta" onClose={onClose}>
+      <h2>¿Salir de la ruta?</h2>
+      <p>{at && at.walked > 60_000 ? `Llevas ${duration(at.walked)}. Si sales ahora, la próxima vez empezarás desde el principio.` : 'Si sales ahora, la próxima vez empezarás desde el principio.'}</p>
       <div class="acciones">
-        <button class="boton" onClick={onClose}>Seguir andando</button>
-        <button class="boton claro peligro" onClick={() => void leaveHike()}>Dejar la ruta</button>
+        <button class="boton" onClick={onClose}>Seguir en la ruta</button>
+        <button class="boton claro peligro" onClick={() => void leaveHike()}>Salir de la ruta</button>
       </div>
     </BottomSheet>
   );
@@ -452,7 +459,7 @@ function Auth({ mode: initial, onClose }: { mode: 'register' | 'login'; onClose:
       else await login(get('email'), get('password'));
       sounds.start();
       haptic(20);
-      say(isNew ? `Cuenta creada. Hola, ${user.value!.name}.` : `Hola otra vez, ${user.value!.name}.`);
+      say(isNew ? `Cuenta creada. Hola, ${user.value!.name}.` : `Hola de nuevo, ${user.value!.name}.`);
       onClose();
     } catch (caught) {
       error.value = caught as ApiError;
@@ -464,20 +471,20 @@ function Auth({ mode: initial, onClose }: { mode: 'register' | 'login'; onClose:
   };
 
   return (
-    <BottomSheet label={isNew ? 'Crear cuenta' : 'Entrar'} onClose={onClose}>
-      <h2>{isNew ? 'Crea tu cuenta' : 'Entra en tu cuenta'}</h2>
-      <p>{waitingMedals ? 'Las medallas de este dispositivo se vienen contigo.' : isNew ? 'Para que tus medallas no dependan de un solo cacharro.' : 'Tus medallas siguen donde las dejaste. Con algo de polvo.'}</p>
+    <BottomSheet label={isNew ? 'Crear cuenta' : 'Iniciar sesión'} onClose={onClose}>
+      <h2>{isNew ? 'Crea tu cuenta' : 'Inicia sesión'}</h2>
+      <p>{waitingMedals ? 'Las medallas de este dispositivo se añadirán a tu cuenta.' : isNew ? 'Verás tus medallas y tu personaje en todos tus dispositivos.' : 'Recuperarás tus medallas y tu personaje.'}</p>
       <form onSubmit={submit} noValidate key={mode.value}>
         {isNew && <Input name="name" label="Nombre" error={error.value} autocomplete="given-name" maxLength={40} />}
         <Input name="email" label="Correo" type="email" error={error.value} autocomplete="email" inputMode="email" />
         <Input name="password" label="Contraseña" type="password" error={error.value} autocomplete={isNew ? 'new-password' : 'current-password'} hint={isNew ? '8 caracteres o más' : undefined} />
         {error.value && !error.value.field && <p class="fallo" role="alert">{error.value.message}</p>}
         <button class="boton ancho" type="submit" disabled={busy.value}>
-          {busy.value ? 'Un momento…' : isNew ? 'Crear cuenta' : 'Entrar'}
+          {isNew ? (busy.value ? 'Creando la cuenta…' : 'Crear cuenta') : busy.value ? 'Iniciando sesión…' : 'Iniciar sesión'}
         </button>
       </form>
       <button class="enlace" onClick={() => { error.value = null; mode.value = isNew ? 'login' : 'register'; }}>
-        {isNew ? 'Ya tengo cuenta' : 'Crear una cuenta nueva'}
+        {isNew ? 'Ya tengo cuenta' : 'Crear cuenta'}
       </button>
     </BottomSheet>
   );

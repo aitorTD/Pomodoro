@@ -1,5 +1,5 @@
 /**
- * Deja en `pruebas/tomate.html` la app entera en un solo archivo, con el panel
+ * Deja en `pruebas/tramo.html` la app entera en un solo archivo, con el panel
  * que mueve el reloj. Se abre con doble clic: ni servidor ni instalación.
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,5 +38,5 @@ const html = text(/index\.html$/)
   .replace('</body>', () => `<script type="module">${js}</script>\n  </body>`);
 
 mkdirSync(resolve('pruebas'), { recursive: true });
-writeFileSync(resolve('pruebas/tomate.html'), html);
-console.log(`pruebas/tomate.html (${(html.length / 1e6).toFixed(1)} MB)`);
+writeFileSync(resolve('pruebas/tramo.html'), html);
+console.log(`pruebas/tramo.html (${(html.length / 1e6).toFixed(1)} MB)`);

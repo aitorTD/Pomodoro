@@ -174,7 +174,9 @@ button:disabled { cursor: default; }
 .ritmo { font-size: 15px; margin-top: -8px; }
 .salir-a-andar { display: block; width: 100%; margin-top: 16px; }
 
-/* ---------- Vestidor ---------- */
+.ficha-texto p { text-wrap: balance; }
+
+/* ---------- Editor de personaje ---------- */
 
 .probador { position: absolute; inset: 0; isolation: isolate; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
 .probador .cabecera { position: relative; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

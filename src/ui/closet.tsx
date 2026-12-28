@@ -1,4 +1,4 @@
-/** El vestidor: arriba el senderista en acción, abajo el armario. */
+/** Editor de personaje: a un lado el senderista en acción, al otro las opciones. */
 import { useSignal } from '@preact/signals';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { CLOTHS, COATS, HAIRS, randomLook, SKINS } from '../../shared/look.ts';
@@ -11,81 +11,51 @@ import type { Pose } from '../world/hiker.ts';
 import type { Focus } from '../world/studio.ts';
 import { DiceIcon, UndoIcon } from './icons.tsx';
 
-type Labels<K extends keyof Choices> = Record<Choices[K], readonly [label: string, quip: string]>;
+type Labels<K extends keyof Choices> = Record<Choices[K], readonly [label: string, remark?: string]>;
 
-/** Cada prenda, con su nombre y lo que hay que decir de ella. */
+/** El nombre de cada opción. Unas pocas llevan comentario: si lo llevaran todas, cansaría. */
 const WARDROBE: { [K in keyof Choices]: Labels<K> } = {
-  build: {
-    menuda: ['Compacta', 'Cabe en cualquier refugio.'],
-    media: ['Normalita', 'La talla de todas las rebajas.'],
-    grande: ['Con fundamento', 'El viento, que pida permiso.'],
-  },
-  hair: {
-    corto: ['Corto', 'Lo peina el viento. Gratis.'],
-    rizos: ['Rizos', 'Volumen de serie.'],
-    melena: ['Melena', 'Para mover en la cumbre.'],
-    coleta: ['Coleta', 'Va siempre un paso por detrás.'],
-    mono: ['Moño', 'Nueve segundos. Ocho con prisa.'],
-    trenzas: ['Trenzas', 'Dos, por simetría.'],
-    cero: ['Sin pelo', 'Aerodinámica pura.'],
-  },
-  beard: {
-    no: ['Sin barba', 'Cielo despejado.'],
-    bigote: ['Bigote', 'Tiene opinión propia.'],
-    corta: ['De puente', 'Viernes a martes. Se nota.'],
-    larga: ['De ermitaño', 'Salió a por setas en 2019.'],
-  },
-  glasses: {
-    no: ['Sin gafas', 'De lejos, bien. De cerca, ya veremos.'],
-    redondas: ['Redondas', 'Para la letra pequeña del mapa.'],
-    sol: ['De sol', 'Nadie sabrá que miras la hora.'],
-  },
+  build: { menuda: ['Pequeña'], media: ['Mediana'], grande: ['Grande'] },
+  hair: { corto: ['Corto'], rizos: ['Rizado'], melena: ['Melena'], coleta: ['Coleta'], mono: ['Moño'], trenzas: ['Trenzas'], cero: ['Sin pelo'] },
+  beard: { no: ['Sin barba'], bigote: ['Bigote'], corta: ['Corta'], larga: ['Larga', 'Lo que crece en una ruta de cuatro horas.'] },
+  glasses: { no: ['Sin gafas'], redondas: ['Redondas'], sol: ['De sol', 'También tapan las ojeras.'] },
   hat: {
-    gorro: ['Gorro', 'El pompón no se negocia.'],
-    gorra: ['Gorra', 'Sombra portátil.'],
-    sombrero: ['Sombrero', 'Gran expedición a la vuelta de la esquina.'],
-    boina: ['Boina', 'Ya eres de aquí.'],
-    cinta: ['Cinta', 'El sudor, por su carril.'],
-    tomate: ['Tomate', 'Coherencia, ante todo.'],
-    no: ['A pelo', 'El sol toma nota.'],
+    gorro: ['De lana'],
+    gorra: ['Gorra'],
+    sombrero: ['Sombrero'],
+    boina: ['Boina'],
+    cinta: ['Cinta'],
+    tomate: ['Tomate', 'Pomodoro significa tomate en italiano.'],
+    no: ['Sin gorro'],
   },
   top: {
-    cortavientos: ['Cortavientos', 'Corta el viento. Las reuniones, no.'],
-    forro: ['Forro polar', 'Abriga y hace bolitas.'],
-    cuadros: ['Camisa de cuadros', 'Leñador de oficina.'],
-    chaleco: ['Chaleco', 'Los brazos, que espabilen.'],
-    camiseta: ['Camiseta', 'Lleva un tomate. Es una indirecta.'],
+    cortavientos: ['Cortavientos'],
+    forro: ['Forro polar', 'También sirve para el aire acondicionado de la oficina.'],
+    cuadros: ['Camisa de cuadros'],
+    chaleco: ['Chaleco'],
+    camiseta: ['Camiseta'],
   },
-  legs: {
-    largo: ['Largo', 'Ortigas, cero. Tú, uno.'],
-    desmontable: ['Desmontable', 'Dos pantalones y una cremallera de dudas.'],
-    corto: ['Corto', 'Enero incluido.'],
-  },
+  legs: { largo: ['Largo'], desmontable: ['Desmontable'], corto: ['Corto'] },
   pack: {
-    travesia: ['De travesía', 'Por si te quedas a vivir.'],
-    dia: ['De día', 'Agua, chaqueta y optimismo.'],
-    pan: ['Con pan', 'Lo primero es lo primero.'],
-    no: ['Sin mochila', 'Que cargue otro.'],
+    travesia: ['Grande', 'Cabe todo. El portátil, mejor en casa.'],
+    dia: ['Pequeña'],
+    pan: ['Con pan', 'El pan no llega entero a la primera parada.'],
+    no: ['Sin mochila'],
   },
-  sticks: {
-    uno: ['Un bastón', 'El otro se quedó en el bar.'],
-    dos: ['Dos bastones', 'Tracción total.'],
-    vara: ['Un palo', 'Lo encontraste. Ya es de la familia.'],
-    no: ['Sin bastón', 'Manos libres, como el coche.'],
-  },
+  sticks: { uno: ['Un bastón'], dos: ['Dos bastones'], vara: ['Un palo'], no: ['Sin bastones'] },
   dog: {
-    ratonera: ['Ratonera', 'Se llama Trufa. No ha encontrado ninguna.'],
-    salchicha: ['Salchicha', 'Largo recorrido, patas cortas.'],
-    mastin: ['Mastín', 'Se cree ratonera.'],
-    no: ['Sin perro', 'Más bocadillo para ti.'],
+    ratonera: ['Terrier', 'Se llama Trufa.'],
+    salchicha: ['Salchicha', 'Se llama Fideo.'],
+    mastin: ['Mastín', 'Se llama Pulga.'],
+    no: ['Sin perro'],
   },
 };
 
-const CLOTH_NAMES = ['Tomate', 'Mostaza', 'Crema', 'Musgo', 'Pino', 'Mar', 'Cielo', 'Noche', 'Ciruela', 'Rosa', 'Cuero', 'Carbón'];
+const CLOTH_NAMES = ['Rojo', 'Mostaza', 'Crema', 'Verde claro', 'Verde oscuro', 'Azul', 'Azul claro', 'Azul marino', 'Morado', 'Rosa', 'Marrón', 'Gris oscuro'];
 const PALETTE: Record<keyof Tints, readonly [name: string, paint: string][]> = {
   skin: SKINS.map((paint, i) => [`Tono ${i + 1}`, paint]),
-  hairColor: HAIRS.map((paint, i) => [['Negro', 'Castaño oscuro', 'Castaño', 'Miel', 'Rubio', 'Pelirrojo', 'Cano', 'Morado'][i]!, paint]),
-  coat: COATS.map(([base, spots], i) => [['Blanco y canela', 'Negro y fuego', 'Canela y crema', 'Gris y blanco', 'Chocolate'][i]!, `linear-gradient(135deg, ${base} 52%, ${spots} 52%)`]),
+  hairColor: HAIRS.map((paint, i) => [['Negro', 'Castaño oscuro', 'Castaño', 'Castaño claro', 'Rubio', 'Pelirrojo', 'Gris', 'Morado'][i]!, paint]),
+  coat: COATS.map(([base, spots], i) => [['Blanco y marrón', 'Negro y marrón', 'Canela y crema', 'Gris y blanco', 'Marrón'][i]!, `linear-gradient(135deg, ${base} 52%, ${spots} 52%)`]),
   ...(Object.fromEntries((['hatColor', 'topColor', 'legsColor', 'bootsColor', 'packColor'] as const).map((k) => [k, CLOTHS.map((paint, i) => [CLOTH_NAMES[i]!, paint])])) as unknown as Record<'hatColor' | 'topColor' | 'legsColor' | 'bootsColor' | 'packColor', [string, string][]>),
 };
 
@@ -104,20 +74,22 @@ const SECTIONS: { id: string; title: string; focus: Focus; rows: Row[] }[] = [
     { title: 'Barba', shape: 'beard' },
     { title: 'Gafas', shape: 'glasses' },
   ] },
-  { id: 'gorro', title: 'Gorro', focus: 'cara', rows: [{ title: 'En la cabeza', shape: 'hat', tint: 'hatColor', plain: (l) => l.hat === 'tomate' || l.hat === 'no' }] },
-  { id: 'ropa', title: 'Ropa', focus: 'ropa', rows: [{ title: 'Arriba', shape: 'top', tint: 'topColor' }, { title: 'Talla', shape: 'build' }] },
+  { id: 'gorro', title: 'Gorro', focus: 'cara', rows: [{ title: 'Modelo', shape: 'hat', tint: 'hatColor', plain: (l) => l.hat === 'tomate' || l.hat === 'no' }] },
+  { id: 'ropa', title: 'Ropa', focus: 'ropa', rows: [{ title: 'Prenda', shape: 'top', tint: 'topColor' }, { title: 'Talla', shape: 'build' }] },
   { id: 'piernas', title: 'Piernas', focus: 'piernas', rows: [{ title: 'Pantalón', shape: 'legs', tint: 'legsColor' }, { title: 'Botas', tint: 'bootsColor' }] },
   { id: 'equipo', title: 'Equipo', focus: 'equipo', rows: [{ title: 'Mochila', shape: 'pack', tint: 'packColor', plain: (l) => l.pack === 'no' }, { title: 'Bastones', shape: 'sticks' }] },
   { id: 'perro', title: 'Perro', focus: 'perro', rows: [{ title: 'Raza', shape: 'dog' }, { title: 'Pelaje', tint: 'coat', plain: (l) => l.dog === 'no' }] },
 ];
 
-const POSES: [Pose, string][] = [['walk', 'Andar'], ['stand', 'Esperar'], ['sit', 'Descansar'], ['cheer', 'Celebrar']];
+const SAVED = 'Los cambios se guardan solos.';
+
+const POSES: [Pose, string][] = [['walk', 'Caminar'], ['stand', 'Esperar'], ['sit', 'Descansar'], ['cheer', 'Celebrar']];
 
 export function Closet() {
   const panel = useWardrobe();
   const head = useInset<HTMLElement>('top');
   const section = useSignal(SECTIONS[0]!);
-  const quip = useSignal('Cámbiate sin prisa. Se guarda solo.');
+  const note = useSignal(SAVED);
   /** Lo que se llevaba antes de cada cambio, para poder volver. */
   const before = useSignal<Look[]>([]);
   const mine = look.value;
@@ -127,11 +99,11 @@ export function Closet() {
     posture.value = 'walk';
   }, []);
 
-  const change = (part: Partial<Look>, say?: string) => {
+  const change = (part: Partial<Look>, remark = SAVED) => {
     before.value = [...before.value.slice(-29), mine];
     haptic(6);
     wear(part);
-    if (say) quip.value = say;
+    note.value = remark;
   };
   const open = (next: (typeof SECTIONS)[number]) => {
     if (next !== section.value) haptic(6);
@@ -143,8 +115,8 @@ export function Closet() {
     <div class="probador">
       <header ref={head} class="cabecera">
         <div>
-          <h1>¿De qué vas?</h1>
-          <p aria-live="polite">{quip.value}</p>
+          <h1>Tu personaje</h1>
+          <p aria-live="polite">{note.value}</p>
         </div>
         <div class="probador-atajos">
           <button class="redondo" aria-label="Deshacer el último cambio" disabled={!before.value.length} onClick={() => {
@@ -152,16 +124,16 @@ export function Closet() {
             before.value = before.value.slice(0, -1);
             haptic(6);
             wear(last);
-            quip.value = 'Aquí no ha pasado nada.';
+            note.value = 'Cambio deshecho.';
           }}><UndoIcon /></button>
-          <button class="redondo" aria-label="Vestir al azar" onClick={() => {
+          <button class="redondo" aria-label="Cambiar todo al azar" onClick={() => {
             focus.value = 'todo';
-            change(randomLook(), 'Te vistes a oscuras. Y sale bien.');
+            change(randomLook(), 'Combinación al azar.');
           }}><DiceIcon /></button>
         </div>
       </header>
 
-      <section ref={panel} class="banco armario" aria-label="Armario">
+      <section ref={panel} class="banco armario" aria-label="Opciones">
         {!flat.value && (
           <div class="posturas" role="group" aria-label="Verlo en acción">
             {POSES.map(([pose, title]) => (
@@ -184,11 +156,11 @@ export function Closet() {
               <legend>{title}</legend>
               {shape && (
                 <Strip chosen={mine[shape]}>
-                  {(Object.entries(WARDROBE[shape]) as [string, readonly [string, string]][]).map(([id, [name, line]]) => (
+                  {(Object.entries(WARDROBE[shape]) as [string, readonly [string, string?]][]).map(([id, [name, remark]]) => (
                     <label key={id} class="prenda">
                       <input type="radio" name={shape} checked={mine[shape] === id} onChange={() => {
                         focus.value = section.value.focus;
-                        change({ [shape]: id }, line);
+                        change({ [shape]: id }, remark);
                       }} />
                       <span>{name}</span>
                     </label>
@@ -199,7 +171,7 @@ export function Closet() {
                 <Strip chosen={mine[tint]}>
                   {PALETTE[tint].map(([name, paint], i) => (
                     <label key={name} class="tinte" title={name}>
-                      <input type="radio" name={tint} aria-label={`${title}: ${name}`} checked={mine[tint] === i} onChange={() => {
+                      <input type="radio" name={tint} aria-label={shape ? `Color ${name.toLowerCase()}` : name} checked={mine[tint] === i} onChange={() => {
                         focus.value = section.value.focus;
                         change({ [tint]: i });
                       }} />

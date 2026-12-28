@@ -38,9 +38,9 @@ export const routeFacts = (route: Route) => ({
   climb: `${integers.format(climbOf(route))} m de subida`,
 });
 
-/** «4 tomates de 25 min y 3 respiros» */
+/** «4 tramos de 25 min y 3 descansos» */
 export function rhythm(route: Route): string {
   const n = route.stops.length;
-  if (n === 1) return `Un tomate de ${route.walk} min. Sin respiro`;
-  return `${n} tomates de ${route.walk} min y ${n === 2 ? 'un respiro' : `${n - 1} respiros`}`;
+  if (n === 1) return `1 tramo de ${route.walk} min, sin descansos`;
+  return `${n} tramos de ${route.walk} min y ${n === 2 ? '1 descanso' : `${n - 1} descansos`}`;
 }

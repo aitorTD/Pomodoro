@@ -120,7 +120,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
 
   app.post('/api/register', async (c) => {
     const ip = `alta:${clientIp(c)}`;
-    if (await attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Tómate unos minutos y prueba otra vez.');
+    if (await attemptsByIp.blocked(ip)) return fail(c, 429, 'Demasiados intentos. Espera 15 minutos y prueba otra vez.');
     const data = await body(c);
     const name = text(data.name);
     const email = text(data.email).toLowerCase();
@@ -128,13 +128,13 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     if (!name) return fail(c, 400, 'Escribe tu nombre.', 'name');
     if (name.length > 40) return fail(c, 400, 'El nombre puede tener 40 letras como máximo.', 'name');
     if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return fail(c, 400, 'Ese correo no parece completo. Revisa que tenga @ y dominio.', 'email');
+      return fail(c, 400, 'Escribe el correo completo, como nombre@ejemplo.com.', 'email');
     }
     if (password.length < 8) return fail(c, 400, 'La contraseña necesita 8 caracteres o más.', 'password');
     if (password.length > 200) return fail(c, 400, 'La contraseña puede tener 200 caracteres como máximo.', 'password');
 
     await attemptsByIp.add(ip);
-    const taken = () => fail(c, 409, 'Ya hay una cuenta con ese correo. Prueba a entrar.', 'email');
+    const taken = () => fail(c, 409, 'Ya hay una cuenta con este correo. Inicia sesión.', 'email');
     if (await findByEmail(email)) return taken();
     const hash = await hashPassword(password);
     let id: number;
@@ -159,14 +159,14 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
     const ip = clientIp(c);
     const account = `${ip}|${email}`;
     if ((await attemptsByAccount.blocked(account)) || (await attemptsByIp.blocked(ip))) {
-      return fail(c, 429, 'Demasiados intentos. Tómate unos minutos y prueba otra vez.');
+      return fail(c, 429, 'Demasiados intentos. Espera 15 minutos y prueba otra vez.');
     }
     const row = await findByEmail(email);
     const ok = await verifyPassword(password, row?.password_hash ?? (await decoy));
     if (!row || !ok) {
       await attemptsByAccount.add(account);
       await attemptsByIp.add(ip);
-      return fail(c, 401, 'El correo o la contraseña no coinciden.', 'password');
+      return fail(c, 401, 'El correo o la contraseña no son correctos.', 'password');
     }
     await attemptsByAccount.clear(account);
     await openSession(c, row.id);
@@ -182,7 +182,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
 
   app.post('/api/hikes', async (c) => {
     const user = await currentUser(c);
-    if (!user) return fail(c, 401, 'Tu sesión ha caducado. Entra de nuevo para guardar tus rutas.');
+    if (!user) return fail(c, 401, 'Tu sesión ha caducado. Inicia sesión otra vez para guardar tus rutas.');
     const { hikes } = await body(c);
     if (!Array.isArray(hikes) || hikes.length > MAX_HIKES_PER_SYNC) {
       return fail(c, 400, 'La lista de rutas no es válida.');
@@ -206,9 +206,9 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
 
   app.post('/api/look', async (c) => {
     const user = await currentUser(c);
-    if (!user) return fail(c, 401, 'Tu sesión ha caducado. Entra de nuevo para guardar tu pinta.');
+    if (!user) return fail(c, 401, 'Tu sesión ha caducado. Inicia sesión otra vez para guardar tu personaje.');
     const { look } = await body(c);
-    if (!isLook(look)) return fail(c, 400, 'Ese aspecto no es válido.');
+    if (!isLook(look)) return fail(c, 400, 'El personaje no es válido.');
     // Se guarda solo lo que la app conoce, sin campos de más.
     const clean = toLook(look);
     await db.run(
@@ -226,7 +226,7 @@ export function createApp({ db, trustProxy = false }: AppOptions): Hono {
   app.onError((err, c) => {
     if ('getResponse' in err) return err.getResponse();
     console.error(err);
-    return c.json<ErrorResponse>({ error: 'Al servidor le ha dado una pájara. Prueba otra vez en un momento.' }, 500);
+    return c.json<ErrorResponse>({ error: 'Ha fallado el servidor. Prueba otra vez en un momento.' }, 500);
   });
 
   return app;

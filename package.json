@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Tómate: pomodoros a pie, con rutas de senderismo en 3D",
+  "description": "Tramo: temporizador pomodoro con rutas de montaña en 3D",
   "engines": {
     "node": ">=22.18"
   },

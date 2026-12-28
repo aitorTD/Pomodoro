@@ -1,5 +1,5 @@
 /**
- * Panel de pruebas: adelanta el reloj para ver paradas, respiros y llegada sin
+ * Panel de pruebas: adelanta el reloj para ver paradas, descansos y llegada sin
  * esperar. Solo existe con `npm run dev` y en la versión de `npm run build:pruebas`.
  */
 import { useSignal } from '@preact/signals';
@@ -47,7 +47,7 @@ export function Bench() {
 function Paces() {
   return (
     <div class="pruebas-fila" role="group" aria-label="Velocidad del reloj">
-      <span>Reloj</span>
+      <span>Ritmo</span>
       {PACES.map((n) => <button key={n} aria-pressed={pace.value === n} onClick={() => setPace(n)}>×{n}</button>)}
     </div>
   );
@@ -76,7 +76,7 @@ function Trail() {
     else if (typed.value !== null) say('Escribe el tiempo así: 0:30');
     typed.value = null;
   };
-  const name = (s: Segment) => (s.kind === 'rest' ? `Respiro en ${s.stop.name}` : `Tomate ${s.index + 1}`);
+  const name = (s: Segment) => (s.kind === 'rest' ? `Descanso en ${s.stop.the}` : `Tramo ${s.index + 1}`);
 
   return (
     <>
@@ -86,14 +86,14 @@ function Trail() {
           onFocus={(e) => { typed.value = countdown(at.left); requestAnimationFrame(() => (e.target as HTMLInputElement).select()); }}
           onInput={(e) => (typed.value = e.currentTarget.value)} onBlur={() => (typed.value = null)} />
         {/* El campo se vacía al perder el foco: hay que actuar antes. */}
-        <button type="submit" onPointerDown={(e) => e.preventDefault()} disabled={arrived}>Poner</button>
-        <button type="button" onClick={() => leave(5000)} disabled={arrived}>Acabar</button>
+        <button type="submit" onPointerDown={(e) => e.preventDefault()} disabled={arrived}>Cambiar</button>
+        <button type="button" onClick={() => leave(5000)} disabled={arrived}>Terminar</button>
       </form>
       <input class="pruebas-mando" type="range" min={0} max={total - 1000} step={1000} value={elapsedNow()} aria-label="Momento de la ruta" aria-valuetext={name(segment)} disabled={arrived} onInput={(e) => travel(Number(e.currentTarget.value))} />
       <div class="pruebas-fila">
-        {nextRest && <button onClick={() => jump(nextRest.start - 4000)} disabled={arrived}>A la parada</button>}
-        <button onClick={() => jump(total - 4000)} disabled={arrived}>A la meta</button>
-        <button onClick={nextShot}>Otra cámara</button>
+        {nextRest && <button onClick={() => jump(nextRest.start - 4000)} disabled={arrived}>Ir al descanso</button>}
+        <button onClick={() => jump(total - 4000)} disabled={arrived}>Ir al final</button>
+        <button onClick={nextShot}>Otro plano</button>
       </div>
       <Paces />
     </>
@@ -103,10 +103,10 @@ function Trail() {
 function Menu() {
   return (
     <>
-      <p>Empieza una ruta: aquí saldrá su reloj, para adelantarlo.</p>
+      <p>Empieza una ruta para controlar su tiempo desde aquí.</p>
       <div class="pruebas-fila">
-        <button onClick={() => { fakeMedals(true); say('Seis medallas. Sin sudar.'); }}>Todas las medallas</button>
-        <button onClick={() => { fakeMedals(false); say('Vitrina vacía.'); }}>Ninguna</button>
+        <button onClick={() => { fakeMedals(true); say('Tienes las 6 medallas.'); }}>Dar las medallas</button>
+        <button onClick={() => { fakeMedals(false); say('Ya no tienes medallas.'); }}>Quitar las medallas</button>
       </div>
       <div class="pruebas-fila"><button onClick={resetWelcome}>Ver la bienvenida</button></div>
       <Paces />

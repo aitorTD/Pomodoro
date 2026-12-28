@@ -215,7 +215,7 @@ export function MedalSpin({ id, back }: { id: RouteId; back: string }) {
   }, [id]);
 
   return (
-    <div class="medalla grande" role="img" aria-label={`Medalla ${ROUTE_BY_ID[id].medal}`}>
+    <div class="medalla grande" role="img" aria-label={ROUTE_BY_ID[id].medal}>
       <Ribbon id={id} />
       <div class="moneda volumen" ref={coin} data-sin-arrastre>
         {LAYERS.map((z) => (
@@ -232,7 +232,7 @@ export function MedalSpin({ id, back }: { id: RouteId; back: string }) {
               <path d={SHAPES[id]} fill={BRASS} />
               <path d={SHAPES[id]} fill="#d3b276" transform={inset(0.89)} />
             </g>
-            <text x="100" y="98" text-anchor="middle">Tómate</text>
+            <text x="100" y="98" text-anchor="middle">Tramo</text>
             <text x="100" y="121" text-anchor="middle" class="fecha">{back}</text>
           </svg>
         </div>

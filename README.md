@@ -1,15 +1,15 @@
-# Tómate
+# Tramo
 
-Pomodoros a pie. Eliges una ruta, un senderista la anda en 3D mientras trabajas y en cada parada descansáis los dos. Al llegar, medalla. Antes de salir puedes cambiarle la ropa, la cara, la mochila y el perro.
+Temporizador pomodoro con rutas de montaña en 3D. Cada tramo son 25 minutos de trabajo y cada parada, un descanso. Tu personaje camina mientras trabajas, se sienta cuando te toca descansar y consigue una medalla al terminar la ruta. Puedes cambiarle la cara, la ropa, la mochila y el perro.
 
-| Ruta | Duración | Tomates de 25 min |
+| Ruta | Duración | Tramos de 25 min |
 | --- | --- | --- |
-| De Buena Fuente | 25 min | 1 |
-| Haya Paz | 55 min | 2 |
-| La Mar de Bien | 1 h 25 min | 3 |
-| Ibón Voyage | 1 h 55 min | 4 |
-| Tierra Trágame | 3 h 5 min | 6 |
-| Las Cuatro y Pico | 4 h 10 min | 8 |
+| La fuente | 25 min | 1 |
+| El bosque | 55 min | 2 |
+| El faro | 1 h 25 min | 3 |
+| El lago | 1 h 55 min | 4 |
+| El cañón | 3 h 5 min | 6 |
+| La cumbre | 4 h 10 min | 8 |
 
 ## Ponerla en marcha
 
@@ -22,10 +22,10 @@ npm run dev      # http://localhost:5173, con la API incluida
 
 ### Probarla sin esperar 25 minutos
 
-Con `npm run dev` hay un panel «Pruebas» a la izquierda. En ruta permite escribir cuánto queda, acabar el tramo, saltar a la siguiente parada o a la meta, acelerar el reloj hasta ×300 y cambiar de cámara. Fuera de la ruta, dar o quitar todas las medallas y volver a ver la bienvenida.
+Con `npm run dev` hay un panel «Pruebas» a la izquierda. En ruta permite escribir cuánto queda, terminar el tramo, ir al siguiente descanso o al final, acelerar el tiempo hasta ×300 y cambiar de plano. Fuera de la ruta permite dar o quitar las medallas y volver a ver la bienvenida.
 
 ```sh
-npm run build:pruebas   # deja pruebas/tomate.html
+npm run build:pruebas   # deja pruebas/tramo.html
 ```
 
 Ese archivo lleva la app entera con el mismo panel y se abre con doble clic, sin servidor. No tiene cuentas: todo se guarda en el navegador. La versión publicada no incluye el panel.
