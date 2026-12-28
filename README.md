@@ -61,7 +61,7 @@ Para alojarla sin servidor, `VITE_SIN_CUENTAS=1 npm run build` deja en `dist/` u
 
 - `shared/`: las rutas, el aspecto del senderista y el cálculo del tiempo. La posición del caminante sale siempre del reloj, así que no se desvía aunque la pestaña quede en segundo plano o se recargue la página.
 - `server/`: API con Hono y SQLite, en un archivo propio o en Turso. Contraseñas con scrypt y sesiones en cookie `HttpOnly`.
-- `src/world/`: el mundo en Three.js. El terreno se genera por trozos y se recicla mientras se avanza. El senderista y el perro se modelan y se animan por código (`hiker-body.ts`, `hiker.ts`, `dog.ts`): cada pie se planta en el suelo y la pierna se resuelve desde ahí.
+- `src/world/`: el mundo en Three.js. El terreno se genera por trozos y se recicla mientras se avanza. El senderista y el perro se modelan y se animan por código (`hiker-body.ts`, `hiker.ts`, `dog-body.ts`, `dog.ts`): cada pie se planta en el suelo y la pierna se resuelve desde ahí. `companion.ts` decide qué hace el perro y `fauna.ts` tiene las ovejas, las aves, las mariposas y los patos.
 - `src/app/`: reloj, sesión, sonido, avisos y navegación.
 - `src/ui/`: pantallas en Preact.
 

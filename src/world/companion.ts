@@ -94,9 +94,8 @@ export class Companion {
       this.errand = 'ahead';
       this.clock = 5;
     } else if (o.camp) {
-      // De camino al asiento o de vuelta, al lado.
-      const side = Math.sign(Math.sin(this.yaw - o.yaw)) || 1;
-      goal.set(o.feet.x + Math.sin(o.yaw + side * 0.95) * 1.15, 0, o.feet.z + Math.cos(o.yaw + side * 0.95) * 1.15);
+      // De camino al asiento o de vuelta, detrás: entre mesas y bancos no caben los dos a la vez.
+      goal.set(o.feet.x - Math.sin(o.yaw + 0.25) * 1.15, 0, o.feet.z - Math.cos(o.yaw + 0.25) * 1.15);
     } else if (o.pose === 'stand') {
       // Pausa: vuelve, se sienta y, si la cosa se alarga, se echa.
       o.trail.point(o.s + 0.95, o.trail.biome.camSide * 0.8, goal);
