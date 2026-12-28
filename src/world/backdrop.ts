@@ -151,9 +151,9 @@ export class Sky {
 }
 
 /** Metros de fondo que tiene cada sierra, y en cuántas filas se reparte. */
-const DEPTH = { peaks: [150, 24], hills: [90, 9], mesas: [130, 22] } as const;
+const DEPTH = { peaks: [150, 18], hills: [90, 7], mesas: [130, 18] } as const;
 const GROUND = { peaks: 0, hills: 1, mesas: 2 } as const;
-const COLUMNS = 720;
+const COLUMNS = 600;
 const BASE = -70;
 
 type Relief = (angle: number, depth: number) => { y: number; hollow: number };

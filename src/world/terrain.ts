@@ -253,7 +253,8 @@ const t1 = new THREE.Color();
 export const tone = ([from, to]: [string, string], t: number, out: THREE.Color) =>
   out.set(from).lerp(t1.set(to), smooth(0.25, 0.75, t));
 
-export function groundMaterial(biome: Biome) {
+/** Con `globe`, el mismo prado sobre el planeta del vestidor: todo es llano y el horizonte se pierde en la niebla. */
+export function groundMaterial(biome: Biome, globe = false) {
   const rgb = (hex: string) => ({ value: new THREE.Color(hex) });
   const uniforms = {
     uPatch: rgb(biome.patch[0]),
@@ -276,7 +277,7 @@ export function groundMaterial(biome: Biome) {
         '#include <project_vertex>',
         /* glsl */ `
         vInfo = info;
-        vUp = normal.y;
+        vUp = ${globe ? '1.0' : 'normal.y'};
         vec4 bent = modelMatrix * vec4(transformed, 1.0);
         vSun = underClouds(bent.xz);
         vec4 mvPosition = viewMatrix * bendWorld(bent);
@@ -295,10 +296,10 @@ export function groundMaterial(biome: Biome) {
         /* glsl */ `
         #include <color_fragment>
         {
-          // Repeticiones que casan con el dibujo de 480 m: 1/60, 1/16, 1/5, 1/1,5 y 1/0,8.
+          // Repeticiones que casan con el dibujo de 480 m: 1/60, 1/15, 1/5, 1/1,5 y 1/0,8.
           vec2 q = vInfo.xy;
           vec4 broad = texture2D(uBrush, q / 60.0) - 0.5;
-          vec4 wide = texture2D(uBrush, q.yx / 16.0 + 0.3) - 0.5;
+          vec4 wide = texture2D(uBrush, q.yx / 15.0 + 0.3) - 0.5;
           vec4 fine = texture2D(uBrush, q / 5.0) - 0.5;
           vec4 dab = texture2D(uBrush, q / 1.5) - 0.5;
           vec4 tiny = texture2D(uBrush, q / 0.8) - 0.5;
@@ -374,9 +375,9 @@ export function groundMaterial(biome: Biome) {
         }`,
       )
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= vSun;')
-      .replace('#include <fog_fragment>', 'gl_FragColor.rgb = printed(gl_FragColor.rgb);\n#include <fog_fragment>');
+      .replace('#include <fog_fragment>', `gl_FragColor.rgb = printed(gl_FragColor.rgb);\n#include <fog_fragment>${globe ? '\ngl_FragColor.rgb = misted(gl_FragColor.rgb);' : ''}`);
   };
-  material.customProgramCacheKey = () => 'ground';
+  material.customProgramCacheKey = () => `ground:${globe}`;
   return { material, uniforms };
 }
 

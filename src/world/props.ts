@@ -1,4 +1,5 @@
 /** Lo que crece y rueda junto al camino. Un metro es una unidad. */
+import { sheep } from './fauna.ts';
 import * as THREE from 'three';
 import type { Blaze } from '../../shared/routes.ts';
 import { blend, Sculpt } from './geo.ts';
@@ -8,6 +9,7 @@ import { clamp, lerp, noise, rng, smooth, TAU } from './math.ts';
 
 export type PropName =
   | 'roble'
+  | 'oveja'
   | 'haya'
   | 'pino'
   | 'pinoNevado'
@@ -261,7 +263,7 @@ const clover = () => {
 const litter = () => {
   const s = new Sculpt(11);
   const { random } = s;
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 11; i++) {
     const a = random() * TAU;
     const d = Math.sqrt(random()) * 0.85;
     const [w, l] = [0.045 + random() * 0.03, 0.07 + random() * 0.045];
@@ -290,16 +292,16 @@ const pebbles = () => {
 const mushroom = () => {
   const s = new Sculpt(3).of('liso');
   const one = (x: number, z: number, k: number, lean: number, wide = 1) => {
-    s.limb([[x, -0.03, z], [x + lean * 0.4, 0.13 * k, z], [x + lean, 0.27 * k, z]], [0.07 * k, 0.045 * k, 0.04 * k], '#f7ead2', { sides: 9, steps: 3 });
+    s.limb([[x, -0.03, z], [x + lean * 0.4, 0.13 * k, z], [x + lean, 0.27 * k, z]], [0.07 * k, 0.045 * k, 0.04 * k], '#f7ead2', { sides: 7, steps: 1 });
     // El anillo, como una faldilla.
-    s.turned([[0.042 * k, 0.012 * k], [0.075 * k, -0.02 * k], [0.082 * k, -0.034 * k]], '#fff6e4', { at: [x + lean * 0.7, 0.19 * k, z] }, 12);
+    s.turned([[0.042 * k, 0.012 * k], [0.075 * k, -0.02 * k], [0.082 * k, -0.034 * k]], '#fff6e4', { at: [x + lean * 0.7, 0.19 * k, z] }, 8);
     const r = 0.19 * k * wide;
     const at: Vec3 = [x + lean, 0.25 * k, z];
-    s.turned([[0.04 * k, 0.012 * k], [r * 0.62, 0.002], [r * 0.95, -0.02 * k]], '#e9d3b2', { at, rot: [0.1, 0, -0.08] }, 18);
-    s.turned([[r * 0.95, -0.02 * k], [r, 0], [r * 0.93, 0.05 * k], [r * 0.7, 0.108 * k], [r * 0.36, 0.142 * k], [0.0001, 0.152 * k]], '#a8382a', { at, rot: [0.1, 0, -0.08], top: '#d9604a' }, 18);
+    s.turned([[0.04 * k, 0.012 * k], [r * 0.62, 0.002], [r * 0.95, -0.02 * k]], '#e9d3b2', { at, rot: [0.1, 0, -0.08] }, 10);
+    s.turned([[r * 0.95, -0.02 * k], [r, 0], [r * 0.93, 0.05 * k], [r * 0.7, 0.108 * k], [r * 0.36, 0.142 * k], [0.0001, 0.152 * k]], '#a8382a', { at, rot: [0.1, 0, -0.08], top: '#d9604a' }, k > 0.9 ? 14 : 10);
     for (const [a, e, q] of [[0.4, 0.55, 1], [1.5, 0.95, 0.8], [2.4, 0.5, 1.1], [3.5, 0.85, 0.9], [4.4, 0.5, 0.9], [5.4, 1.05, 1.1], [5.2, 0.4, 0.7]] as const) {
       const f = Math.cos(e);
-      s.ball(0.027 * k * q, '#fff8ea', { at: [at[0] + Math.cos(a) * f * r * 0.96, at[1] + Math.sin(e) * 0.148 * k + 0.004, at[2] + Math.sin(a) * f * r * 0.96], scale: [1, 0.55, 1] }, 6);
+      s.ball(0.027 * k * q, '#fff8ea', { at: [at[0] + Math.cos(a) * f * r * 0.96, at[1] + Math.sin(e) * 0.148 * k + 0.004, at[2] + Math.sin(a) * f * r * 0.96], scale: [1, 0.55, 1] }, 4);
     }
   };
   one(0, 0, 1, 0.03);
@@ -348,7 +350,7 @@ const agave = () => {
 const pricklyPear = () => {
   const s = new Sculpt(6).of('liso');
   const pad = (at: Vec3, r: number, tilt: number, turn: number, tone: number, fruit = 0) => {
-    const geo = new THREE.SphereGeometry(1, 12, 8);
+    const geo = new THREE.SphereGeometry(1, 10, 6);
     const p = geo.attributes.position!;
     const tint = new Float32Array(p.count * 3);
     const c = new THREE.Color();
@@ -367,7 +369,7 @@ const pricklyPear = () => {
     for (let j = 0; j < 4; j++) {
       for (let i = 0; i < 3; i++) {
         const [x, y] = [(i - 1) * 0.46 + (j % 2 ? 0.23 : 0) - 0.1, (j - 1.4) * 0.44];
-        if (x * x * 1.5 + y * y > 0.78) continue;
+        if (x * x * 1.5 + y * y > 0.78 || (i + j) % 2) continue;
         for (const f of [1, -1]) {
           const v = new THREE.Vector3(x * 0.86, y * 1.12 + 1.02, f * 0.15 * Math.sqrt(Math.max(0, 1 - x * x - y * y))).applyMatrix4(m);
           const e = new THREE.Euler().setFromQuaternion(q.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(f * 1.2, 0, 0.4))));
@@ -408,11 +410,11 @@ const rocks = (seed: number, low: string, high: string, moss?: string) => {
 
 const snowyRocks = () => {
   const s = new Sculpt(14);
-  s.rock(0.64, '#66717f', { at: [0, 0.18, 0], rot: [0.05, 0.4, -0.08], scale: [1.25, 0.88, 1], top: '#9ba5ae' }, 3);
+  s.rock(0.64, '#66717f', { at: [0, 0.18, 0], rot: [0.05, 0.4, -0.08], scale: [1.25, 0.88, 1], top: '#9ba5ae' }, 2);
   s.rock(0.36, '#5f6a78', { at: [0.64, 0.06, 0.24], rot: [0, 1.4, 0.2], scale: [1.2, 0.8, 1], top: '#96a0aa' }, 2);
   // La nieve se queda donde la piedra mira arriba y se amontona al pie.
   s.wash('#f6fafc', (x, y, z, up) => smooth(0.5, 0.68, up + noise(x * 3, z * 3) * 0.26) + smooth(0.2, 0.04, y + noise(x * 4, z * 4) * 0.06));
-  s.of('liso').ball(0.7, '#eef4f8', { at: [0.05, -0.02, 0.05], scale: [1.35, 0.15, 1.1], rough: 0.05 }, 16);
+  s.of('liso').ball(0.7, '#eef4f8', { at: [0.05, -0.02, 0.05], scale: [1.35, 0.15, 1.1], rough: 0.05 }, 11);
   return s.build({ cells: 34 });
 };
 
@@ -448,7 +450,7 @@ const cairn = () => {
   for (let i = 0; i < 9; i++) {
     const r = lerp(0.42, 0.1, (i / 8) ** 0.8) * (0.92 + random() * 0.16);
     const h = r * (0.24 + random() * 0.09) + 0.03;
-    s.rock(r, i % 2 ? '#7f868c' : '#8c8f90', { at: [(random() - 0.5) * 0.07, y + h * 0.8, (random() - 0.5) * 0.07], rot: [(random() - 0.5) * 0.12, random() * TAU, (random() - 0.5) * 0.12], scale: [1, h / r, 0.86], top: i % 3 ? '#c4c5be' : '#d3cdbc' }, 1);
+    s.rock(r, i % 2 ? '#7f868c' : '#8c8f90', { at: [(random() - 0.5) * 0.07, y + h * 0.8, (random() - 0.5) * 0.07], rot: [(random() - 0.5) * 0.12, random() * TAU, (random() - 0.5) * 0.12], scale: [1, h / r, 0.86], top: i % 3 ? '#c4c5be' : '#d3cdbc' }, i < 5 ? 1 : 0);
     y += h * 1.5;
   }
   for (const [x, z, r] of [[0.46, 0.18, 0.12], [-0.4, 0.3, 0.1], [0.1, 0.5, 0.08]] as const) s.rock(r, '#84888b', { at: [x, r * 0.3, z], scale: [1.2, 0.7, 1], top: '#bfc0ba' }, 0);
@@ -471,6 +473,7 @@ const waymark = (blaze: Blaze) => {
 
 const makers: Record<PropName, (blaze: Blaze) => THREE.BufferGeometry> = {
   roble: oak,
+  oveja: () => sheep(),
   haya: beech,
   pino: () => fir('#46715f', '#a3bd85', '#2c4a45'),
   pinoNevado: () => fir('#466a66', '#86a493', '#2f4b50', true),

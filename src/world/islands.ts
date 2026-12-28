@@ -4,7 +4,9 @@ import { ROUTES } from '../../shared/routes.ts';
 import type { Look } from '../../shared/look.ts';
 import type { Route, RouteId } from '../../shared/routes.ts';
 import { FarLand, MistSea, Mood, Sky } from './backdrop.ts';
+import { Fabric } from './effects.ts';
 import { BIOMES } from './biomes.ts';
+import { brush } from './brush.ts';
 import type { Ridge } from './biomes.ts';
 import { Dog } from './dog.ts';
 import { Hiker } from './hiker.ts';
@@ -12,7 +14,7 @@ import { landmark } from './landmarks.ts';
 import { clamp, damp, lerp, noise, rng, smooth, TAU } from './math.ts';
 import { BLAZE_COLOR, propGeometry, stampOptions } from './props.ts';
 import type { PropName } from './props.ts';
-import { drawn, flat, INK, PRINT_PARS, ramp, Stamps, world } from './toon.ts';
+import { drawn, edgePars, flat, INK, PRINT_PARS, ramp, Stamps, world } from './toon.ts';
 import { waterMaterial } from './terrain.ts';
 
 const SPACING = 34;
@@ -37,6 +39,17 @@ interface IslandPlan {
 const hump = (x: number, z: number, cx: number, cz: number, r: number, h: number) =>
   h * smooth(r, 0, Math.hypot(x - cx, z - cz));
 
+/** Pico con espolones: aristas que bajan torcidas y canales entre medias. */
+const crag = (x: number, z: number, cx: number, cz: number, r: number, h: number, spurs: number, seed = 0) => {
+  const [dx, dz] = [x - cx, z - cz];
+  const d = Math.hypot(dx, dz) / r;
+  if (d > 1.4) return 0;
+  const a = Math.atan2(dz, dx) + noise(d * 3.2 + seed, seed * 2.1) * 0.75;
+  const spur = Math.abs(((((a / TAU) * spurs + seed) % 1) + 1) % 1 - 0.5) * 2;
+  const steep = d * (1 + spur * 0.55 * smooth(0, 0.35, d) + noise(dx * 0.9 + seed, dz * 0.9) * 0.22);
+  return h * Math.max(0, 1 - steep) ** 1.12 + Math.abs(noise(dx * 1.3, dz * 1.3 + seed)) * 0.4 * smooth(1, 0.55, steep);
+};
+
 const PLANS: Record<RouteId, IslandPlan> = {
   fuente: {
     radius: 8,
@@ -47,7 +60,7 @@ const PLANS: Record<RouteId, IslandPlan> = {
     goal: { at: [-1.4, -3.3], anchor: [6, 0], yaw: Math.PI / 2, scale: 0.72 },
     plants: [
       ['roble', 30, 0.46, ['#ffffff', '#f2ecc8', '#dfe8cf', '#fff0c8']], ['arbusto', 26, 0.55, ['#ffffff', '#f4e6c0']], ['hierba', 260, 0.75, ['#a9b265', '#8fa05c', '#bdbb70']],
-      ['flor', 46, 0.8, ['#fbf4e2', '#e6b85c', '#d98a6a']], ['roca', 6, 0.5],
+      ['flor', 46, 0.8, ['#fbf4e2', '#e6b85c', '#d98a6a']], ['roca', 6, 0.5], ['oveja', 7, 0.62],
     ],
   },
   hayedo: {
@@ -82,9 +95,8 @@ const PLANS: Record<RouteId, IslandPlan> = {
     focus: 2.9,
     tall: 15,
     height: (x, z) => {
-      const crest = Math.abs(noise(x * 0.45 + 3, z * 0.45)) * 1.6;
-      const base = 0.6 + hump(x, z, -5, -5.4, 8, 6.4) + hump(x, z, 4.6, -6, 7, 7.6) + smooth(6, -2, z) * 2 + noise(x * 0.4, z * 0.4) * 0.25;
-      return base + crest * smooth(3, 7, base);
+      const peaks = Math.max(crag(x, z, -5, -5.6, 7.6, 7.2, 6, 0.3), crag(x, z, 4.6, -6, 7.4, 8.8, 7, 1.7), crag(x, z, 0.2, -8, 5, 4.6, 5, 3.1));
+      return 0.6 + peaks + smooth(6, -2, z) * 2 + noise(x * 0.4, z * 0.4) * 0.25;
     },
     path: [[-5.2, 6.9], [-3.2, 6], [0.4, 6.4], [3.8, 5.6], [5.4, 3.4], [2.6, 2.4], [-1, 3], [-4.6, 2], [-5.2, -0.4], [-3.2, -1.2]],
     goal: { at: [-2.2, -0.9], anchor: [5, 0], yaw: 0, scale: 0.42 },
@@ -114,9 +126,11 @@ const PLANS: Record<RouteId, IslandPlan> = {
     tall: 18,
     height: (x, z) => {
       const d = Math.hypot(x * 0.95, z + 3.4);
-      const ridge = Math.abs(noise(x * 0.42 + 2, z * 0.42)) * 1.7 + Math.abs(noise(x * 0.9, z * 0.9 + 7)) * 0.6;
-      const main = 11.6 * Math.max(0, 1 - d / 10.6) ** 1.25;
-      return 0.5 + main + ridge * smooth(0.4, 3, main) * smooth(11.6, 7, main) + hump(x, z, -7.4, -4.4, 4.6, 4.4) + hump(x, z, 7.6, -3.6, 4.4, 3.6) + noise(x * 0.4, z * 0.4) * 0.25;
+      const a = Math.atan2(z + 3.4, x) + noise(d * 0.42, 2) * 0.8;
+      const spur = Math.abs(((((a / TAU) * 9) % 1) + 1) % 1 - 0.5) * 2;
+      const lean = d * (1 + spur * 0.36 * smooth(0.8, 5, d));
+      const main = 11.8 * Math.max(0, 1 - lean / 11.2) ** 1.32 + Math.abs(noise(x * 1.1, z * 1.1 + 7)) * 0.55 * smooth(0.6, 3, d) * smooth(11, 8, d);
+      return 0.5 + Math.max(main, crag(x, z, -7, -4.8, 5.4, 6.6, 6, 0.4), crag(x, z, 7.2, -4.4, 5.2, 5.4, 5, 2.2)) + noise(x * 0.4, z * 0.4) * 0.25;
     },
     path: [
       [-6.4, 7.4], [-4, 7.4], [0, 8], [4.4, 7], [6.8, 4.6], [3, 4.4], [-1.6, 5], [-5.4, 3.4], [-4.4, 1.6],
@@ -124,7 +138,7 @@ const PLANS: Record<RouteId, IslandPlan> = {
     ],
     goal: { at: [0.5, -3.5], anchor: [5.6, -0.4], yaw: 0, scale: 0.42 },
     snowline: 4.9,
-    plants: [['pinoNevado', 96, 0.34], ['rocaNevada', 26, 0.6], ['arbustoSeco', 40, 0.45, ['#8f9a80', '#a5a588']]],
+    plants: [['pinoNevado', 96, 0.34], ['rocaNevada', 16, 0.5], ['arbustoSeco', 40, 0.45, ['#8f9a80', '#a5a588']]],
   },
 };
 
@@ -132,8 +146,8 @@ const TALL = new Set<PropName>(['roble', 'haya', 'pino', 'pinoNevado', 'pinoPiñ
 
 /** Cuánto mar se ve alrededor de la costa antes de perderse en la niebla. */
 const SEA_REACH = 1.55;
-const RINGS = 34;
-const SECTORS = 96;
+const RINGS = 62;
+const SECTORS = 176;
 
 class Island {
   readonly group = new THREE.Group();
@@ -141,7 +155,7 @@ class Island {
   readonly plan: IslandPlan;
   /** Camino ya ajustado al relieve, con la distancia acumulada. */
   readonly track: { points: THREE.Vector3[]; lengths: number[]; total: number };
-  private readonly flags: THREE.Mesh[] = [];
+  private readonly flags: Fabric[] = [];
 
   constructor(route: Route, fog: THREE.Fog) {
     this.route = route;
@@ -170,11 +184,14 @@ class Island {
     const ground = (x: number, z: number) => {
       let best = Infinity;
       let y = 0;
-      for (const p of raw) {
-        const d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      for (let i = 1; i < raw.length; i++) {
+        const [p, n] = [raw[i - 1]!, raw[i]!];
+        const [dx, dz] = [n.x - p.x, n.z - p.z];
+        const f = clamp(((x - p.x) * dx + (z - p.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+        const d = (p.x + dx * f - x) ** 2 + (p.z + dz * f - z) ** 2;
         if (d < best) {
           best = d;
-          y = p.y;
+          y = lerp(p.y, n.y, f);
         }
       }
       return lerp(y, shaped(x, z), smooth(0.45, 1.15, Math.sqrt(best)));
@@ -192,9 +209,10 @@ class Island {
     building.position.set(-goal.anchor[0], 0, -goal.anchor[1]);
     holder.add(building);
     if (mark.flag) {
-      const flag = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.3).translate(1.2, 0, 0), flat(mark.flag.color, THREE.DoubleSide));
-      flag.position.set(mark.flag.at[0] - goal.anchor[0], mark.flag.at[1] - 0.5, mark.flag.at[2] - goal.anchor[1]);
-      holder.add(flag);
+      const size = mark.flag.size * 1.35;
+      const flag = new Fabric({ w: 1.5 * size, h: 0.9 * size, color: mark.flag.color, band: '#fff6e2' });
+      flag.mesh.position.set(mark.flag.at[0] - goal.anchor[0] + 0.04, mark.flag.at[1] - 0.4 * size, mark.flag.at[2] - goal.anchor[1]);
+      holder.add(flag.mesh);
       this.flags.push(flag);
     }
     holder.position.set(goal.at[0], ground(...goal.at) - 0.02, goal.at[1]);
@@ -319,37 +337,61 @@ class Island {
     };
     const material = new THREE.MeshToonMaterial({ color: biome.ground[0], gradientMap: ramp, side: THREE.DoubleSide });
     material.onBeforeCompile = (shader) => {
+      world.uBrush.value ??= brush();
       Object.assign(shader.uniforms, world, uniforms);
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vSpot; varying float vUp; varying float vRise;')
-        .replace('#include <project_vertex>', 'vSpot = position; vUp = normal.y; vRise = (modelMatrix * vec4(position, 1.0)).y;\n#include <project_vertex>');
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSpot, vLean; varying float vRise;')
+        .replace('#include <project_vertex>', 'vSpot = position; vLean = normal; vRise = (modelMatrix * vec4(position, 1.0)).y;\n#include <project_vertex>');
       shader.fragmentShader = shader.fragmentShader
+        .replace('#include <gradientmap_pars_fragment>', edgePars(1.4))
         .replace('#include <common>', /* glsl */ `#include <common>
-          uniform sampler2D uTrack; uniform float uSpan, uStrata, uSnow, uSea; uniform float uTime; uniform vec3 uPatch, uRock, uRock2, uSand;
+          uniform sampler2D uTrack, uBrush; uniform float uSpan, uStrata, uSnow, uSea, uTime; uniform vec3 uPatch, uRock, uRock2, uSand;
           ${PRINT_PARS}
-          varying vec3 vSpot; varying float vUp;
-          float cell(vec2 p) { p = fract(p * vec2(0.1231, 0.4567) + 0.17); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 17.0); }
-          float vnoise(vec2 p) {
-            vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-            return mix(mix(cell(i), cell(i + vec2(1, 0)), f.x), mix(cell(i + vec2(0, 1)), cell(i + vec2(1, 1)), f.x), f.y);
+          varying vec3 vSpot, vLean; float gEdge = 0.0, gSoft = 0.0;
+          vec3 side;
+          vec4 daub(float k) {
+            return texture2D(uBrush, vSpot.zy * k) * side.x + texture2D(uBrush, vSpot.xz * k) * side.y + texture2D(uBrush, vSpot.xy * k + 0.37) * side.z - 0.5;
           }`)
         .replace('#include <color_fragment>', /* glsl */ `
           {
-            float wide = vnoise(vSpot.xz * 0.55 + 40.0);
-            float fine = vnoise(vSpot.xz * 1.6 + 40.0);
-            float dab = vnoise(vSpot.xz * vec2(6.0, 4.5) + vSpot.y * 3.0);
-            vec3 col = mix(diffuseColor.rgb, uPatch, smoothstep(0.38, 0.64, wide * 0.65 + fine * 0.35 + (dab - 0.5) * 0.12) * 0.85);
-            float layers = smoothstep(0.3, 0.7, abs(fract(vSpot.y * 0.75 + wide * 0.4) - 0.5) * 2.0);
-            float slabs = smoothstep(0.38, 0.62, vnoise(vec2(vSpot.x * 1.1 + vSpot.y * 0.9, vSpot.z * 0.9 + vSpot.y * 0.5)));
-            col = mix(col, mix(uRock, uRock2, mix(slabs, layers, uStrata)) * (0.92 + 0.16 * dab), smoothstep(0.76, 0.66, vUp + (fine - 0.5) * 0.2 + (dab - 0.5) * 0.08));
-            float snow = smoothstep(uSnow - 0.12, uSnow + 0.12, vSpot.y + (wide - 0.5) * 2.4 + (vUp - 0.6) * 2.2 + (dab - 0.5) * 0.7);
-            col = mix(col, vec3(0.93, 0.955, 0.97), snow);
-            col = mix(col, uSand, smoothstep(uSea + 0.75, uSea + 0.35, vSpot.y + (fine - 0.5) * 0.3));
+            side = pow(abs(normalize(vLean)), vec3(4.0));
+            side /= side.x + side.y + side.z;
+            vec4 broad = texture2D(uBrush, vSpot.xz * 0.045 + 0.2) - 0.5;
+            vec4 wide = daub(0.13);
+            vec4 fine = daub(0.42);
+            vec4 dab = daub(1.2);
+            gEdge = fine.r * 0.13 + dab.b * 0.05;
+            float up = vLean.y;
+
+            // Prado: una aguada de dos verdes con pinceladas claras y oscuras.
+            vec3 field = mix(diffuseColor.rgb, uPatch, smoothstep(-0.03, 0.07, broad.r * 0.8 + wide.r * 0.7 + fine.b * 0.3) * 0.6);
+            field = mix(field, field * 1.13 + vec3(0.03, 0.024, 0.0), smoothstep(0.08, 0.17, wide.b * 0.6 + fine.r * 0.7) * 0.7);
+            field = mix(field, field * vec3(0.84, 0.88, 0.9), smoothstep(0.1, 0.18, -fine.r * 0.7 - dab.b * 0.4) * 0.6);
+            field *= 1.0 + (texture2D(uBrush, vSpot.xz * vec2(0.9, 0.55)).g - 0.5) * 0.24;
+
+            // Roca: capas con repisa clara y pie oscuro, caras a dos tonos y grietas.
+            float layer = vSpot.y * mix(0.8, 0.95, uStrata) + wide.r * 1.5 + fine.r * 0.4;
+            float bed = fract(layer);
+            float tilt = mix(smoothstep(-0.05, 0.07, wide.b * 0.7 + fine.r * 0.8), step(0.45, fract(floor(layer) * 0.61 + 0.2)), uStrata);
+            vec3 rock = mix(uRock, uRock2, tilt * 0.8 + 0.1);
+            rock *= 1.0 + smoothstep(0.84, 1.0, bed) * 0.17 - smoothstep(0.14, 0.0, bed) * 0.25;
+            rock *= 1.0 + fine.b * 0.3 + dab.r * 0.2;
+            rock *= 1.0 - smoothstep(0.12, 0.3, -fine.a) * 0.2 * (1.0 - uStrata * 0.6);
+            vec3 col = mix(field, rock, smoothstep(0.77, 0.69, up + fine.r * 0.16 + dab.b * 0.05));
+
+            // La nieve se agarra a las repisas y deja ver la roca donde la pared es más tiesa.
+            float cover = (vSpot.y - uSnow) * 0.36 + (up - 0.6) * 1.25 + wide.r * 0.8 + fine.r * 0.65 + dab.b * 0.16;
+            vec3 snow = mix(vec3(0.95, 0.975, 1.0), vec3(0.74, 0.83, 0.95), smoothstep(0.04, 0.2, wide.b * 0.7 + broad.r * 0.6) * 0.5 + smoothstep(0.14, 0.02, cover) * 0.45);
+            col = mix(col, snow, smoothstep(0.0, 0.07, cover));
+
+            col = mix(col, uSand, smoothstep(uSea + 0.75, uSea + 0.35, vSpot.y + fine.r * 0.5));
             vec4 track = texture2D(uTrack, vSpot.xz / uSpan + 0.5);
-            col = mix(col, track.rgb / max(track.a, 0.001), smoothstep(0.35, 0.65, track.a + (dab - 0.5) * 0.35));
-            diffuseColor.rgb = col * (0.96 + 0.08 * dab);
+            float path = track.a + fine.r * 0.4 + dab.r * 0.25;
+            col *= 1.0 - smoothstep(0.12, 0.4, path) * 0.14;
+            col = mix(col, track.rgb / max(track.a, 0.001) * (1.0 + dab.r * 0.25), smoothstep(0.4, 0.56, path) * step(0.01, track.a));
+            diffuseColor.rgb = col;
           }`)
-        .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(printed(gl_FragColor.rgb), uMist, smoothstep(uMistTop, uMistTop - uMistDepth, vRise + (vnoise(vSpot.xz * 0.5 + uTime * 0.05) - 0.5) * 0.7));');
+        .replace('#include <fog_fragment>', 'gl_FragColor.rgb = mix(printed(gl_FragColor.rgb), uMist, smoothstep(uMistTop, uMistTop - uMistDepth, vRise + (texture2D(uBrush, vSpot.xz * 0.05 + uTime * 0.004).r - 0.5) * 1.1));');
     };
     material.customProgramCacheKey = () => 'island';
     return material;
@@ -375,7 +417,7 @@ class Island {
           const x = Math.cos(a) * d;
           const z = Math.sin(a) * d;
           const y = ground(x, z);
-          const clear = small ? 0.36 : 0.7;
+          const clear = small ? 0.36 : prop === 'oveja' ? 1 : 0.7;
           if (this.track.points.some((p) => Math.hypot(p.x - x, p.z - z) < clear)) continue;
           // Nada alto justo delante del camino: taparía al senderista.
           if (tall && this.track.points.some((p) => Math.abs(p.x - x) < 0.85 && z > p.z && z - p.z < 2.6)) continue;
@@ -398,7 +440,7 @@ class Island {
   }
 
   animate(time: number): void {
-    for (const flag of this.flags) flag.rotation.y = -0.3 + Math.sin(time * 2.2) * 0.25;
+    for (const flag of this.flags) flag.update(time);
   }
 }
 
@@ -476,7 +518,9 @@ export class IslandsScene {
 
   update(dt: number): void {
     const time = world.uTime.value;
-    world.uBend.value = 0;
+    world.uBend.value = world.uCloud.value = 0;
+    world.uCap.value.w = 0;
+    world.uShift.value.set(0, 0);
     const pos = clamp(this.position, -0.45, ROUTES.length - 0.55);
     const left = clamp(Math.floor(pos), 0, ROUTES.length - 1);
     const next = Math.min(left + 1, ROUTES.length - 1);
@@ -492,7 +536,7 @@ export class IslandsScene {
       if (!island.group.visible) return;
       island.group.position.y = (island.plan.sea === undefined ? 0.35 : 0.6) - Math.abs(off) * 2.5;
       island.group.rotation.y = Math.sin(time * 0.1 + i * 2) * 0.09 - off * 0.7 + this.look.x * 0.16;
-      island.animate(time);
+      if (Math.abs(off) < 0.6) island.animate(time);
     });
 
     const x = pos * SPACING;
