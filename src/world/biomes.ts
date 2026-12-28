@@ -58,6 +58,10 @@ export interface Biome {
   rock: string;
   rock2: string;
   strata: boolean;
+  /** Nieve en el suelo al empezar y al acabar. */
+  snow?: [number, number];
+  /** Cuánto oscurecen el campo las nubes que pasan. */
+  clouds?: number;
   lights: Light[];
   /** Lado desde el que mira la cámara: -1 izquierda, 1 derecha. */
   camSide: 1 | -1;
@@ -106,10 +110,13 @@ export const BIOMES: Record<RouteId, Biome> = {
     scatter: [
       { prop: 'roble', count: 13, from: 8, to: 72, size: [0.95, 1.75], tall: true, tints: ['#ffffff', '#f2ecc8', '#dfe8cf', '#fff0c8'] },
       { prop: 'arbusto', count: 14, from: 3.2, to: 44, size: [0.6, 1.5], tints: ['#ffffff', '#f4e6c0', '#dce8d0'] },
-      { prop: 'hierba', count: 400, from: 1.02, to: 26, size: [0.7, 1.6], tints: ['#a9b265', '#8fa05c', '#bdbb70', '#9dab62'] },
-      { prop: 'flor', count: 60, from: 1.3, to: 20, size: [0.8, 1.4], tints: ['#fbf4e2', '#fbf4e2', '#e6b85c', '#d98a6a', '#b7a4c4'] },
+      { prop: 'hierba', count: 430, from: 1.0, to: 28, size: [0.8, 1.7], tints: ['#bcc472', '#a2b368', '#cdcb80', '#b1bd6e'] },
+      { prop: 'flor', count: 70, from: 1.3, to: 20, size: [0.9, 1.5], tints: ['#fffaf0', '#fffaf0', '#f2c868', '#ee9f7c', '#cdb8dc'] },
+      { prop: 'lavanda', count: 16, from: 1.7, to: 20, size: [0.8, 1.3], tints: ['#c3aede', '#d9a3c4', '#b6b4e4'] },
+      { prop: 'trebol', count: 90, from: 0.95, to: 12, size: [0.8, 1.5], tints: ['#a4b566', '#8fa65a', '#b5bd6c'] },
+      { prop: 'helecho', count: 12, from: 3, to: 30, size: [0.8, 1.4], tints: ['#98ad62', '#a9b56a'] },
+      { prop: 'guijarros', count: 7, from: 0.75, to: 5, size: [0.8, 1.5] },
       { prop: 'roca', count: 3, from: 2.4, to: 24, size: [0.35, 1] },
-      { prop: 'oveja', count: 3, from: 8, to: 30, size: [0.9, 1.1] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
     far: [
@@ -136,10 +143,14 @@ export const BIOMES: Record<RouteId, Biome> = {
     camSide: 1,
     relief: (s, u) => bumps(s, u) + slope(u, 21, 10) * (0.75 + 0.4 * noise(s / 38, u / 50)),
     scatter: [
-      { prop: 'haya', count: 32, from: 6, to: 74, size: [0.9, 1.6], tall: true, tints: ['#b4552f', '#c9743a', '#dba04a', '#b04f37', '#cf8a40', '#c2643a'] },
-      { prop: 'arbustoSeco', count: 190, from: 1.05, to: 26, size: [0.5, 1.1], tints: ['#b98a4c', '#a3713f', '#c79f5c'] },
-      { prop: 'arbusto', count: 10, from: 3, to: 34, size: [0.5, 1.1], tints: ['#f0b27a', '#e09a68', '#d9b37a'] },
-      { prop: 'seta', count: 6, from: 1.7, to: 9, size: [0.6, 1.1] },
+      { prop: 'haya', count: 32, from: 6, to: 74, size: [0.9, 1.6], tall: true, tints: ['#cf6a3c', '#e08a48', '#f0b85a', '#c95f44', '#e5a04c', '#d97746'] },
+      { prop: 'arbustoSeco', count: 170, from: 1.0, to: 26, size: [0.6, 1.2], tints: ['#cb9c58', '#b8844c', '#d9b16a'] },
+      { prop: 'arbusto', count: 10, from: 3, to: 34, size: [0.5, 1.1], tints: ['#ffcf8a', '#ffb978', '#f4d38c'] },
+      { prop: 'seta', count: 5, from: 1.7, to: 9, size: [0.6, 1.1] },
+      { prop: 'hojarasca', count: 150, from: 0.2, to: 15, size: [0.8, 1.5], tints: ['#c9663a', '#e0a04a', '#b5492f', '#d8823e', '#efc06a'] },
+      { prop: 'helecho', count: 34, from: 1.8, to: 26, size: [0.8, 1.5], tints: ['#e2bd62', '#d5a24e', '#c4b860', '#ecca74'] },
+      { prop: 'trebol', count: 50, from: 0.95, to: 10, size: [0.8, 1.4], tints: ['#a59a50', '#b58f4a'] },
+      { prop: 'guijarros', count: 5, from: 0.75, to: 5, size: [0.8, 1.5] },
       { prop: 'tronco', count: 1, from: 3.2, to: 13, size: [0.9, 1.3] },
       { prop: 'roca', count: 3, from: 2.6, to: 26, size: [0.4, 1.2] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
@@ -172,8 +183,11 @@ export const BIOMES: Record<RouteId, Biome> = {
     scatter: [
       { prop: 'pinoPiñonero', count: 9, from: 9, to: 66, size: [0.9, 1.5], tall: true, side: -1 },
       { prop: 'arbusto', count: 14, from: 2.6, to: 34, size: [0.5, 1.2], tints: ['#ffffff', '#f0e8c8', '#d8e4cc'] },
-      { prop: 'hierba', count: 400, from: 1.02, to: 22, size: [0.7, 1.7], tints: ['#b5b574', '#99a466', '#c8c182', '#a6ad6c'] },
-      { prop: 'flor', count: 40, from: 1.3, to: 14, size: [0.8, 1.3], tints: ['#d99aa8', '#fbf4e2', '#e6b85c'] },
+      { prop: 'hierba', count: 420, from: 1.0, to: 22, size: [0.8, 1.8], tints: ['#c8c784', '#aeb876', '#dad392', '#bac07c'] },
+      { prop: 'flor', count: 46, from: 1.3, to: 14, size: [0.9, 1.4], tints: ['#eeb0be', '#fffaf0', '#f2c868'] },
+      { prop: 'lavanda', count: 34, from: 1.5, to: 16, size: [0.8, 1.4], tints: ['#b9a6dc', '#cdb0e0', '#a9a4d8'] },
+      { prop: 'trebol', count: 60, from: 0.95, to: 9, size: [0.8, 1.4], tints: ['#a8b26c', '#bdbf7c', '#96a866'] },
+      { prop: 'guijarros', count: 9, from: 0.75, to: 6, size: [0.8, 1.6], tints: ['#ffeed6'] },
       { prop: 'roca', count: 4, from: 2.4, to: 8, size: [0.35, 0.95], tints: ['#f4e2c8'] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
@@ -206,8 +220,12 @@ export const BIOMES: Record<RouteId, Biome> = {
       { prop: 'pino', count: 34, from: 6.5, to: 78, size: [0.8, 1.65], tall: true, density: [1, 0.45], tints: ['#ffffff', '#e6ead2', '#d4e2dc'] },
       { prop: 'roca', count: 9, from: 2.4, to: 34, size: [0.4, 1.9] },
       { prop: 'arbusto', count: 8, from: 3, to: 30, size: [0.4, 0.9], tints: ['#d8e0c8', '#f0e4c4'] },
-      { prop: 'hierba', count: 340, from: 1.02, to: 22, size: [0.6, 1.3], tints: ['#98a56c', '#7f9264', '#aeb07c'] },
-      { prop: 'flor', count: 26, from: 1.3, to: 13, size: [0.7, 1.1], tints: ['#fbf4e2', '#8f9cc8', '#e6b85c'] },
+      { prop: 'hierba', count: 380, from: 1.0, to: 22, size: [0.7, 1.4], tints: ['#abb97c', '#93a874', '#c0c28c'] },
+      { prop: 'flor', count: 34, from: 1.3, to: 13, size: [0.8, 1.2], tints: ['#fffaf0', '#a9b4e0', '#f2c868'] },
+      { prop: 'lavanda', count: 14, from: 1.6, to: 16, size: [0.6, 1.1], tints: ['#a7a4e0', '#c79ccc'] },
+      { prop: 'trebol', count: 60, from: 0.95, to: 10, size: [0.7, 1.3], tints: ['#8fa468', '#a3ad72'] },
+      { prop: 'helecho', count: 16, from: 3, to: 26, size: [0.7, 1.3], density: [1, 0.2], tints: ['#83a068', '#96a868'] },
+      { prop: 'guijarros', count: 14, from: 0.7, to: 8, size: [0.9, 1.8] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [0.9, 1.2] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],
@@ -243,7 +261,9 @@ export const BIOMES: Record<RouteId, Biome> = {
       { prop: 'pita', count: 3, from: 4.2, to: 14, size: [0.7, 1.1], tall: true },
       { prop: 'chumbera', count: 4, from: 3.6, to: 14, size: [0.6, 1.1] },
       { prop: 'arbusto', count: 16, from: 2.6, to: 40, size: [0.4, 1], tints: ['#f0d4a8', '#dcc79c', '#c9c8a2'] },
-      { prop: 'arbustoSeco', count: 170, from: 1.05, to: 20, size: [0.5, 1.1], tints: ['#cfa368', '#b98556', '#ddb980'] },
+      { prop: 'arbustoSeco', count: 190, from: 1.0, to: 22, size: [0.6, 1.2], tints: ['#dcb278', '#c69466', '#e8c890'] },
+      { prop: 'lavanda', count: 16, from: 1.6, to: 14, size: [0.6, 1.0], tints: ['#c493a8', '#d8a878'] },
+      { prop: 'guijarros', count: 26, from: 0.7, to: 10, size: [0.8, 1.9], tints: ['#e8a884', '#d08e70', '#f0c49c'] },
       { prop: 'rocaRoja', count: 8, from: 2.5, to: 15, size: [0.3, 1.4] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [0.8, 1.1] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
@@ -258,8 +278,10 @@ export const BIOMES: Record<RouteId, Biome> = {
     water: { color: '#5f96a0', light: '#dfe8d8' },
   },
   cumbre: {
-    ground: ['#75897a', '#e9edee'],
-    patch: ['#5d7568', '#cdd9e2'],
+    ground: ['#84977f', '#a3a99c'],
+    patch: ['#6a8070', '#8b958e'],
+    snow: [0.05, 1],
+    clouds: 0.1,
     path: '#cfc4b4',
     edge: '#8d8a90',
     rock: '#66717f',
@@ -277,7 +299,8 @@ export const BIOMES: Record<RouteId, Biome> = {
     scatter: [
       { prop: 'pinoNevado', count: 30, from: 6.5, to: 76, size: [0.75, 1.6], tall: true, density: [1, 0.1] },
       { prop: 'rocaNevada', count: 10, from: 2.4, to: 34, size: [0.4, 1.9] },
-      { prop: 'arbustoSeco', count: 60, from: 1.05, to: 18, size: [0.4, 0.8], density: [1, 0], tints: ['#8f9a80', '#a5a588', '#7c8c7a'] },
+      { prop: 'arbustoSeco', count: 80, from: 1.0, to: 18, size: [0.5, 0.95], density: [1, 0.12], tints: ['#a3ad90', '#b9b99a', '#90a08c'] },
+      { prop: 'guijarros', count: 14, from: 0.7, to: 8, size: [0.9, 1.8], density: [1, 0.3], tints: ['#d8e0ea'] },
       { prop: 'hito', count: 1, from: 2.2, to: 2.8, size: [1, 1.4] },
       { prop: 'poste', count: 1, from: 1.75, to: 1.8, size: [1, 1] },
     ],

@@ -1,7 +1,8 @@
 /** Todo lo que queda lejos: cielo, montañas, niebla, aves y lo que flota en el aire. */
 import * as THREE from 'three';
 import type { Biome, Light, Ridge } from './biomes.ts';
-import { clamp, lerp, noise, rng, smooth, TAU } from './math.ts';
+import { angleDelta, clamp, lerp, noise, rng, smooth, TAU } from './math.ts';
+import { brush } from './brush.ts';
 import { world } from './toon.ts';
 
 const COLORS = ['skyTop', 'skyLow', 'sun', 'shade', 'deep', 'pale'] as const;
@@ -149,27 +150,77 @@ export class Sky {
   }
 }
 
-/** Perfil de una sierra, entre 0 y 1, en función del rumbo. */
-function skyline(shape: Ridge['shape'], angle: number, seed: number): number {
-  const x = Math.cos(angle);
-  const z = Math.sin(angle);
-  const n = (f: number, k: number) => noise(x * f + seed + k, z * f - seed * 0.7 + k * 2);
-  if (shape === 'peaks') {
-    const big = 1 - Math.abs(n(2.6, 0)) * 1.5;
-    const mid = 1 - Math.abs(n(6.4, 5)) * 1.6;
-    const small = 1 - Math.abs(n(15, 9)) * 1.6;
-    const fine = n(38, 13);
-    return clamp(0.1 + 0.5 * Math.max(0, big) ** 1.4 + 0.28 * mid * (0.5 + big * 0.5) + 0.1 * small + 0.035 * fine, 0.04, 1);
+/** Metros de fondo que tiene cada sierra, y en cuántas filas se reparte. */
+const DEPTH = { peaks: [150, 24], hills: [90, 9], mesas: [130, 22] } as const;
+const GROUND = { peaks: 0, hills: 1, mesas: 2 } as const;
+const COLUMNS = 720;
+const BASE = -70;
+
+type Relief = (angle: number, depth: number) => { y: number; hollow: number };
+
+/** Picos: pirámides de las que bajan aristas serpenteantes, con canales entre medias. */
+function alps(radius: number, seed: number): Relief {
+  const [deep] = DEPTH.peaks;
+  const random = rng(Math.round(seed * 97));
+  const peaks: { a: number; d: number; h: number; slope: number; spurs: number; turn: number }[] = [];
+  for (let a = random() * 0.1; a < TAU - 0.06; a += 0.1 + random() * 0.17) {
+    const h = 0.42 + random() ** 1.5 * 0.58;
+    peaks.push({ a, d: 0.24 + random() * 0.24, h, slope: 0.0066 + random() * 0.0024, spurs: 4 + Math.floor(random() * 3), turn: random() * TAU });
+    // Una antecima apoyada en la principal.
+    if (random() < 0.7) peaks.push({ a: a + (random() - 0.5) * 0.14, d: 0.42 + random() * 0.24, h: h * (0.5 + random() * 0.22), slope: 0.0076, spurs: 3 + Math.floor(random() * 3), turn: random() * TAU });
   }
-  if (shape === 'mesas') {
-    const raw = n(3.4, 0) * 0.5 + 0.5 + n(9, 4) * 0.12;
-    const shelf = (from: number, to: number) => smooth(from, from + 0.035, raw) * to;
-    return clamp(0.12 + raw * 0.12 + shelf(0.42, 0.34) + shelf(0.6, 0.3) + shelf(0.74, 0.16) + n(26, 7) * 0.012, 0.04, 1);
-  }
-  return clamp(0.42 + n(2.4, 0) * 0.42 + n(6, 3) * 0.16 + n(16, 8) * 0.04 + Math.abs(n(60, 2)) * 0.02, 0.04, 1);
+  return (angle, depth) => {
+    let y = 0.1 + noise(angle * 9 + seed, depth * 3) * 0.06;
+    let hollow = 0.5;
+    for (const [i, { a, d, h, slope, spurs, turn }] of peaks.entries()) {
+      const x = angleDelta(a, angle) * radius;
+      if (Math.abs(x) > 150) continue;
+      const z = (depth - d) * deep;
+      const r = Math.hypot(x, z);
+      if (h - r * slope < y) continue;
+      const phi = Math.atan2(z, x) + turn + noise(r * 0.028 + i * 3.7, seed) * 0.75 + noise(r * 0.09, i * 5.1 + seed) * 0.16;
+      const main = Math.abs(Math.sin((phi * spurs) / 2));
+      const minor = Math.abs(Math.sin(phi * spurs * 1.5 + i));
+      const cut = main * 0.42 + minor * 0.17 * Math.min(1, r / 34);
+      const top = h - r * slope * (1 + cut) + noise(x * 0.11 + i, z * 0.11) * 0.012;
+      if (top > y) {
+        y = top;
+        hollow = Math.min(1, (main * 0.7 + minor * 0.3) * Math.min(1, r / 22));
+      }
+    }
+    return { y, hollow };
+  };
 }
 
-/** Sierras en capas: cuanto más lejos, más se las come el aire. */
+/** Lomas redondeadas, unas detrás de otras. */
+function downs(radius: number, seed: number): Relief {
+  const [deep] = DEPTH.hills;
+  return (angle, depth) => {
+    const r = (radius - depth * deep) / radius;
+    const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
+    const n = (f: number, k: number) => noise(x * f + seed + k, z * f - seed * 0.7 + k * 2);
+    const y = (0.44 + n(2.6, 0) * 0.4 + n(7, 3) * 0.2 + n(18, 8) * 0.07) * (1 - depth ** 2.2) * smooth(-0.35, 0.3, depth);
+    return { y: Math.max(0.02, y), hollow: 0.5 - n(18, 8) * 0.5 };
+  };
+}
+
+/** Mesas: escalones de pared vertical con la falda de derrubios al pie. */
+function buttes(radius: number, seed: number): Relief {
+  const [deep] = DEPTH.mesas;
+  return (angle, depth) => {
+    const r = (radius - depth * deep) / radius;
+    const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
+    const n = (f: number, k: number) => noise(x * f + seed + k, z * f - seed * 0.7 + k * 2);
+    const raw = n(4.6, 0) * 0.5 + 0.56 + n(12, 4) * 0.13 + n(34, 6) * 0.035 - Math.abs(depth - 0.35) * 0.55;
+    const shelf = (from: number, to: number) => (smooth(from, from + 0.045, raw) * 0.78 + smooth(from - 0.16, from, raw) * 0.22) * to;
+    return { y: 0.1 + Math.max(0, raw) * 0.1 + shelf(0.36, 0.36) + shelf(0.54, 0.28) + shelf(0.7, 0.14) + n(30, 7) * 0.008, hollow: 0.5 - n(34, 6) * 0.5 };
+  };
+}
+
+/**
+ * Sierras en capas con relieve de verdad: cuanto más lejos, más se las come el
+ * aire. Se dibujan de atrás hacia delante, sin tocar el búfer de profundidad.
+ */
 export class FarLand {
   readonly mesh: THREE.Mesh;
   private readonly uniforms = {
@@ -181,66 +232,74 @@ export class FarLand {
     uWashed: { value: 0 },
     uNight: { value: 0 },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunSide: { value: 1 },
+    uBrush: world.uBrush,
   };
 
   constructor(ridges: Ridge[], seed: number, sunSide: number) {
-    const N = 560;
-    const ROWS = 7;
-    const BASE = -70;
+    world.uBrush.value ??= brush();
+    this.uniforms.uSunSide.value = sunSide;
     const position: number[] = [];
+    const normal: number[] = [];
     const tone: number[] = [];
     const lit: number[] = [];
     const info: number[] = [];
+    const lay: number[] = [];
     const index: number[] = [];
     const a = new THREE.Color();
     const b = new THREE.Color();
+    const W = COLUMNS + 1;
 
     ridges.forEach((ridge, k) => {
-      const radius = 480 - k * 70;
-      const key = seed + k * 11.3;
-      const tops = Array.from({ length: N }, (_, i) => {
-        const angle = (i / N) * TAU;
-        const open = ridge.gap ? smooth(-0.1, -0.5, Math.sin(angle)) : 1;
-        return lerp(BASE, skyline(ridge.shape, angle, key) * ridge.height, open);
-      });
-      const top = (i: number) => tops[((i % N) + N) % N]!;
+      const radius = 520 - k * 74;
+      const [deep, rows] = DEPTH[ridge.shape];
+      const relief = { peaks: alps, hills: downs, mesas: buttes }[ridge.shape](radius, seed + k * 11.3);
+      const first = position.length / 3;
+      const high = new Float32Array(W * (rows + 1));
+      const cut = new Float32Array(W * (rows + 1));
+      for (let j = 0; j <= rows; j++) {
+        const depth = j / rows;
+        for (let i = 0; i < W; i++) {
+          const angle = ((i % COLUMNS) / COLUMNS) * TAU;
+          const { y, hollow } = relief(angle, depth);
+          const open = ridge.gap ? smooth(-0.1, -0.5, Math.sin(angle)) : 1;
+          // El pie se hunde bajo el horizonte para que no asome el borde.
+          high[j * W + i] = lerp(BASE, y * ridge.height, open * smooth(1.02, 0.72, depth));
+          cut[j * W + i] = hollow;
+        }
+      }
       a.set(ridge.color);
       b.set(ridge.lit);
-      const first = position.length / 3;
-      for (let i = 0; i <= N; i++) {
-        const angle = (i / N) * TAU;
-        const [x, z] = [Math.sin(angle), -Math.cos(angle)];
-        // Cuánto mira al sol la ladera que baja desde aquí.
-        const toSun = Math.cos(angle) * sunSide;
-        const y0 = top(i);
-        for (let r = 0; r <= ROWS; r++) {
-          const f = (r / ROWS) ** 1.5;
-          // Las aristas bajan en diagonal y el sombreado las sigue.
-          const j = i + Math.round((noise(i * 0.05 + key, r * 0.4) * 7 + Math.sin(i * 0.21) * 2) * f * 2);
-          const drop = (top(j - 2) - top(j + 2)) / ridge.height;
-          const y = lerp(y0, BASE, f);
-          position.push(x * radius, y, z * radius);
+      const [across, along] = [(TAU * radius) / COLUMNS, deep / rows];
+      for (let j = 0; j <= rows; j++) {
+        for (let i = 0; i < W; i++) {
+          const angle = (i / COLUMNS) * TAU;
+          const [x, z] = [Math.sin(angle), -Math.cos(angle)];
+          const at = (di: number, dj: number) => high[clamp(j + dj, 0, rows) * W + ((i + di + COLUMNS) % COLUMNS)]!;
+          const r = radius - (j / rows) * deep;
+          const y = high[j * W + i]!;
+          position.push(x * r, y, z * r);
+          // Pendiente a lo ancho y a lo hondo, pasada a los ejes del mundo.
+          const sx = (at(1, 0) - at(-1, 0)) / (2 * across);
+          const sz = (at(0, 1) - at(0, -1)) / (2 * along);
+          const size = Math.hypot(sx, 1, sz);
+          normal.push((-sx * -z + sz * x) / size, 1 / size, (-sx * x + sz * z) / size);
           tone.push(a.r, a.g, a.b);
           lit.push(b.r, b.g, b.b);
-          info.push(
-            clamp(0.5 + drop * toSun * 9 * (1 - f * 0.35), 0, 1),
-            ridge.haze,
-            y / ridge.height,
-            ridge.snow === undefined ? 9 : ridge.snow + noise(j * 0.33, r * 1.7 + key) * 0.13,
-          );
-          if (i < N && r < ROWS) {
-            const p = first + i * (ROWS + 1) + r;
-            index.push(p, p + 1, p + ROWS + 1, p + 1, p + ROWS + 2, p + ROWS + 1);
+          info.push(GROUND[ridge.shape], ridge.haze, y / ridge.height, ridge.snow ?? 9);
+          lay.push((i / COLUMNS) * 14 * (radius / 520), cut[j * W + i]!, j / rows);
+          if (i < COLUMNS && j < rows) {
+            const q = first + j * W + i;
+            index.push(q, q + W, q + 1, q + 1, q + W, q + W + 1);
           }
         }
       }
     });
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geo.setAttribute('tone', new THREE.Float32BufferAttribute(tone, 3));
-    geo.setAttribute('lit', new THREE.Float32BufferAttribute(lit, 3));
-    geo.setAttribute('info', new THREE.Float32BufferAttribute(info, 4));
+    for (const [name, list, size] of [['position', position, 3], ['normal', normal, 3], ['tone', tone, 3], ['lit', lit, 3], ['info', info, 4], ['lay', lay, 3]] as const) {
+      geo.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+    }
     geo.setIndex(index);
     this.mesh = new THREE.Mesh(
       geo,
@@ -249,19 +308,69 @@ export class FarLand {
         depthWrite: false,
         depthTest: false,
         uniforms: this.uniforms,
-        vertexShader: `attribute vec3 tone, lit; attribute vec4 info; varying vec3 vTone, vLit, vDir; varying vec4 vInfo;
-          void main() { vTone = tone; vLit = lit; vInfo = info; vDir = mat3(modelMatrix) * position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uLow, uSun, uShade, uWash; uniform vec3 uSunDir; uniform float uWashed, uNight; varying vec3 vTone, vLit, vDir; varying vec4 vInfo;
+        vertexShader: /* glsl */ `
+          attribute vec3 tone, lit, lay; attribute vec4 info;
+          varying vec3 vTone, vLit, vDir, vLay, vNormal; varying vec4 vInfo; varying float vHeight;
           void main() {
-            float sunny = smoothstep(0.46, 0.56, vInfo.x);
-            vec3 col = mix(vTone, vLit * mix(vec3(1.0), uSun, 0.5), sunny * 0.8);
-            col = mix(col, uWash * (0.94 + sunny * 0.1), uWashed);
-            float snow = smoothstep(vInfo.w - 0.012, vInfo.w + 0.012, vInfo.z);
-            col = mix(col, mix(uShade, vec3(1.0) * mix(vec3(1.0), uSun, 0.35), sunny * 0.85 + 0.1), snow * 0.9);
-            col = mix(col, uWash * 0.8, uNight * 0.75);
+            vTone = tone; vLit = lit; vInfo = info; vLay = lay; vHeight = position.y;
+            vDir = mat3(modelMatrix) * position;
+            vNormal = mat3(modelMatrix) * normal;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uLow, uSun, uShade, uWash; uniform vec3 uSunDir; uniform float uWashed, uNight, uSunSide; uniform sampler2D uBrush;
+          varying vec3 vTone, vLit, vDir, vLay, vNormal; varying vec4 vInfo; varying float vHeight;
+          void main() {
+            vec2 q = vec2(vLay.x, vHeight * 0.0075 + vLay.z * 0.35);
+            vec4 rough = texture2D(uBrush, q) - 0.5;
+            vec4 grit = texture2D(uBrush, q * 3.3 + 0.4) - 0.5;
+            // El sol pinta siempre de costado: así cada arista tiene su cara clara y su cara fría.
+            vec3 n = normalize(vNormal);
+            vec3 look = normalize(vec3(vDir.x, 0.0, vDir.z));
+            vec3 beam = normalize(vec3(-look.z, 0.0, look.x) * uSunSide * 0.86 + vec3(0.0, 0.42, 0.0) - look * 0.3);
+            float lam = dot(n, beam) + grit.b * 0.1 + rough.r * 0.12;
+            float sunny = smoothstep(0.24, 0.32, lam) * 0.72 + smoothstep(0.5, 0.62, lam) * 0.28;
+            float snowy = 0.0;
+            vec3 dark = vTone;
+            vec3 light = vLit * mix(vec3(1.0), uSun, 0.5);
+            if (vInfo.x > 1.5) {
+              // Mesas: estratos tumbados y chorreras en las paredes.
+              float beds = vHeight * 0.24 + rough.r * 1.3;
+              float band = step(0.5, fract(floor(beds) * 0.618));
+              float wall = smoothstep(0.75, 0.45, n.y);
+              light *= 1.0 + (band * 0.12 - smoothstep(0.2, 0.0, fract(beds)) * 0.16) * wall + (1.0 - wall) * 0.07;
+              dark *= 1.0 + band * 0.08 * wall;
+              float run = texture2D(uBrush, vec2(vLay.x * 3.0, vHeight * 0.004)).g - 0.5;
+              light *= 1.0 - smoothstep(0.06, 0.2, run) * 0.16 * wall;
+              dark *= 1.0 - smoothstep(0.06, 0.2, run) * 0.08 * wall;
+            } else if (vInfo.x > 0.5) {
+              // Lomas con bosque: corros de copas y claros.
+              float crowns = texture2D(uBrush, vec2(vLay.x * 7.0, vHeight * 0.05 + vLay.z * 2.6)).b - 0.5;
+              float glade = smoothstep(0.06, 0.11, rough.r + grit.r * 0.35);
+              float slope = smoothstep(0.2, 0.5, dot(n, beam) + rough.r * 0.3);
+              sunny = clamp(slope * 0.74 + smoothstep(0.0, 0.1, crowns) * 0.3 * (1.0 - glade) + glade * 0.26, 0.0, 1.0);
+              dark *= 1.0 - smoothstep(0.02, 0.12, -crowns) * 0.13 * (1.0 - glade);
+            } else {
+              light *= 1.0 + grit.r * 0.2 + smoothstep(0.02, 0.16, rough.g) * 0.05;
+              dark *= 1.0 + grit.r * 0.16 - vLay.y * 0.08;
+              // Pies de la montaña cubiertos de bosque.
+              float line = vInfo.w > 5.0 ? 0.26 : vInfo.w * 0.5;
+              float wood = smoothstep(0.025, -0.025, vInfo.z - line - rough.r * 0.2 - grit.b * 0.05 + (0.6 - n.y) * 0.14);
+              vec3 pines = mix(vTone, vec3(0.2, 0.32, 0.27), 0.45);
+              dark = mix(dark, pines * 0.9, wood * 0.6);
+              light = mix(light, mix(pines, vLit, 0.35), wood * 0.7);
+              // La nieve se guarda en las canales y se cae de lo más empinado.
+              float fall = vInfo.w - vLay.y * 0.2 + (0.66 - n.y) * 0.5 + (1.0 - sunny) * -0.06 + grit.b * 0.09 + rough.r * 0.12;
+              snowy = smoothstep(fall - 0.012, fall + 0.012, vInfo.z);
+            }
+            vec3 col = mix(dark, light, sunny * 0.86);
+            col = mix(col, uWash * (0.92 + sunny * 0.14), uWashed);
+            vec3 cold = mix(uShade, vTone, 0.18) * 0.92;
+            vec3 warm = mix(vec3(1.0), uSun, 0.4);
+            col = mix(col, mix(cold, warm, sunny * 0.95), snowy * 0.92);
+            col = mix(col, uWash * (0.72 + sunny * 0.16), uNight * 0.75);
             // El valle se llena de bruma: cada sierra asoma de la anterior.
-            float valley = smoothstep(0.5, -0.1, vInfo.z);
+            float valley = smoothstep(0.42, -0.08, vInfo.z + rough.r * 0.1);
             float haze = clamp(vInfo.y + valley * (1.0 - vInfo.y) * 0.96, 0.0, 1.0);
             // La bruma lleva el mismo resplandor que el cielo de detrás.
             float s = max(dot(normalize(vDir), uSunDir), 0.0);
@@ -392,7 +501,7 @@ export function drift(biome: Biome, pixelScale: { value: number }): THREE.Points
           vSpin = uTime * (1.0 + seed * 2.0) + seed * 6.28;
           vec4 mv = viewMatrix * vec4(p, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = ${size!.toFixed(3)} * (0.7 + seed * 0.7) * uScale / max(-mv.z, 3.2);
+          gl_PointSize = ${size!.toFixed(3)} * (0.7 + seed * 0.7) * uScale / max(-mv.z, 6.0);
         }`,
       fragmentShader: /* glsl */ `
         uniform float uFade; varying vec3 vTone; varying float vSpin;

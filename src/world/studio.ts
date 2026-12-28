@@ -12,7 +12,7 @@ import { Sculpt } from './geo.ts';
 import { Hiker } from './hiker.ts';
 import type { Pose } from './hiker.ts';
 import { angleDelta, damp, dampAngle, lerp, noise, rng, smooth, TAU } from './math.ts';
-import { propGeometry, SWAY, TINT_FROM, TURF } from './props.ts';
+import { propGeometry, stampOptions, TURF } from './props.ts';
 import type { PropName } from './props.ts';
 import { drawn, Stamps, toon, world } from './toon.ts';
 
@@ -107,7 +107,6 @@ const GARDEN: [PropName, number, number, number, number, string[]?][] = [
   ['pino', 6, 0.36, 0.46, 1.15],
   ['arbusto', 12, 0.4, 0.26, 1.1, ['#ffffff', '#f4e6c0', '#dce8d0']],
   ['roca', 8, 0.4, 0.24, 1.1],
-  ['oveja', 3, 0.5, 0.36, 0.7],
   ['hierba', 420, 0.62, 0.125, 1.2, ['#a9b265', '#8fa05c', '#bdbb70', '#9dab62']],
   ['flor', 90, 0.6, 0.14, 0.9, ['#fbf4e2', '#fbf4e2', '#e6b85c', '#d98a6a', '#b7a4c4']],
 ];
@@ -177,7 +176,7 @@ export class StudioScene {
     for (const [prop, count, size, from, to, tints] of GARDEN) {
       const turf = TURF.has(prop);
       const small = turf || prop === 'flor';
-      const stamps = new Stamps(propGeometry(prop, 'verde'), count, { sway: (SWAY[prop] ?? 0) * 0.5, tinted: true, tintFrom: TINT_FROM[prop] ?? 0, shadow: !small, side: turf ? THREE.DoubleSide : THREE.FrontSide });
+      const stamps = new Stamps(propGeometry(prop, 'verde'), count, stampOptions(prop, 0.5));
       for (let i = 0; i < count; i++) {
         for (let tries = 0; tries < 30; tries++) {
           const at = lerp(from, to, random() ** (small ? 1.8 : 1.2)) * (random() < 0.5 ? -1 : 1);

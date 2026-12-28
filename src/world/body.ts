@@ -3,6 +3,8 @@
  * tinte y con los huesos que la mueven, y todo se funde en una sola malla.
  */
 import * as THREE from 'three';
+import { openings, packed } from './brush.ts';
+import type { Stuff } from './brush.ts';
 import type { Placement, Vec3 } from './geo.ts';
 import { lerp } from './math.ts';
 import { toon } from './toon.ts';
@@ -33,8 +35,13 @@ export interface LoftOptions {
   at?: Vec3;
   /** Color propio para cada cara, para telas con dibujo. */
   weave?: (around: number, along: number) => THREE.ColorRepresentation | null;
-  /** Retoca cada punto ya colocado. */
-  shape?: (p: THREE.Vector3) => void;
+  /** Retoca cada punto ya colocado; `f` va de 0 a 1 a lo largo y `a` es el ángulo. */
+  shape?: (p: THREE.Vector3, f: number, a: number) => void;
+  /** Repinta cada punto: manchas del pelo, colorete, polvo en las botas. */
+  dye?: (p: THREE.Vector3, c: THREE.Color, n: THREE.Vector3) => void;
+  stuff?: Stuff;
+  /** Deja los extremos sin tapar. */
+  open?: boolean;
 }
 
 const color = new THREE.Color();
@@ -65,9 +72,38 @@ export class Body<B extends string> {
   private readonly skinIndex: number[] = [];
   private readonly skinWeight: number[] = [];
   private readonly index: number[] = [];
+  private readonly spot: number[] = [];
+  private stuff: Stuff = 'tela';
+  private sealed = 0;
+  private sealedIndex = 0;
 
   constructor(bones: readonly B[]) {
     this.bones = bones;
+  }
+
+  /** Material de las piezas que vengan después. */
+  of(stuff: Stuff): this {
+    this.stuff = stuff;
+    return this;
+  }
+
+  /**
+   * Hornea la sombra de contacto entre las piezas añadidas desde la última
+   * vez. Lo que se mueve por separado se sella por separado.
+   */
+  seal(cells = 40, depth = 0.8, reach = 1): this {
+    const from = this.sealed;
+    const position = this.position.slice(from * 3);
+    if (!position.length) return this;
+    const index = this.index.slice(this.sealedIndex).map((i) => i - from);
+    const open = openings({ position, normal: this.normal.slice(from * 3), index }, { cells, ground: false, depth, reach });
+    for (let i = 0; i < open.length; i++) {
+      const k = (from + i) * 4 + 3;
+      this.spot[k] = Math.floor(this.spot[k]! + 0.004) + (1 - open[i]!) * 0.98;
+    }
+    this.sealed = this.position.length / 3;
+    this.sealedIndex = this.index.length;
+    return this;
   }
 
   private grips(grip: Grip<B>): [number, number][] {
@@ -78,6 +114,7 @@ export class Body<B extends string> {
     this.position.push(p.x, p.y, p.z);
     this.normal.push(n.x, n.y, n.z);
     this.tint.push(c.r, c.g, c.b);
+    this.spot.push(p.x, p.y, p.z, packed(this.stuff));
     const top = [...grip].sort((a, b) => b[1] - a[1]).slice(0, 4);
     const total = top.reduce((sum, [, w]) => sum + w, 0) || 1;
     for (let i = 0; i < 4; i++) {
@@ -88,7 +125,9 @@ export class Body<B extends string> {
   }
 
   /** Un tubo de sección variable que pasa por las secciones dadas. */
-  loft(rings: readonly Ring<B>[], { axis = 'y', sides = 18, detail = 3, at = [0, 0, 0], weave, shape }: LoftOptions = {}): this {
+  loft(rings: readonly Ring<B>[], { axis = 'y', sides = 18, detail = 3, at = [0, 0, 0], weave, shape, dye, stuff, open = false }: LoftOptions = {}): this {
+    const before = this.stuff;
+    if (stuff) this.stuff = stuff;
     let paint: THREE.ColorRepresentation = '#ffffff';
     let grip = this.grips(this.bones[0]!);
     const full = rings.map((ring) => {
@@ -113,7 +152,7 @@ export class Body<B extends string> {
         const v = o + Math.sign(sin) * Math.abs(sin) ** power * b;
         if (axis === 'y') point.set(at[0] + u, at[1] + h, at[2] + v);
         else point.set(at[0] + u, at[1] + v, at[2] + h);
-        shape?.(point);
+        shape?.(point, (i + t) / (full.length - 1), angle);
         p.set([point.x, point.y, point.z], k * 3);
       }
       const held = new Map<number, number>();
@@ -122,9 +161,9 @@ export class Body<B extends string> {
       rows.push({ p, color: tint, grip: [...held].filter(([, w]) => w > 0.001), twin });
     };
     full.forEach((ring, i) => {
-      const before = full[i - 1];
-      if (before && !before.paint.equals(ring.paint)) row(i, 0, false, before.paint);
-      row(i, 0, !!before && !before.paint.equals(ring.paint), ring.paint);
+      const last = full[i - 1];
+      if (last && !last.paint.equals(ring.paint)) row(i, 0, false, last.paint);
+      row(i, 0, !!last && !last.paint.equals(ring.paint), ring.paint);
       if (i < full.length - 1) for (let k = 1; k <= detail; k++) row(i, k / (detail + 1), false, ring.paint);
     });
 
@@ -162,11 +201,17 @@ export class Body<B extends string> {
           this.quad(corner(r, k), corner(r, k + 1), corner(r + 1, k), corner(r + 1, k + 1), out);
         }
       }
+      this.stuff = before;
       return this;
     }
     const start = this.position.length / 3;
     rows.forEach((data, r) => {
-      for (let k = 0; k < sides; k++) this.push(get(r, k, point), normals[r]![k]!, data.color, data.grip);
+      for (let k = 0; k < sides; k++) {
+        get(r, k, point);
+        color.copy(data.color);
+        dye?.(point, color, normals[r]![k]!);
+        this.push(point, normals[r]![k]!, color, data.grip);
+      }
     });
     for (let r = 0; r < rows.length - 1; r++) {
       if (rows[r + 1]!.twin) continue;
@@ -175,6 +220,32 @@ export class Body<B extends string> {
         this.quad(start + r * sides + k, start + r * sides + next, start + (r + 1) * sides + k, start + (r + 1) * sides + next, out);
       }
     }
+    if (!open) {
+      for (const [r, step] of [[0, 1], [rows.length - 1, -1]] as const) {
+        // La punta se redondea un poco: el centro sobresale respecto al último anillo.
+        const middle = new THREE.Vector3();
+        const inner = new THREE.Vector3();
+        for (let k = 0; k < sides; k++) {
+          middle.add(get(r, k, point));
+          inner.add(get(r + step, k, point));
+        }
+        middle.divideScalar(sides);
+        inner.divideScalar(sides);
+        const size = get(r, 0, point).distanceTo(middle);
+        if (size < 1e-4) continue;
+        const n = middle.clone().sub(inner).normalize();
+        const data = rows[r]!;
+        color.copy(data.color);
+        dye?.(middle, color, n);
+        const c = this.push(middle.addScaledVector(n, size * 0.12), n, color, data.grip);
+        for (let k = 0; k < sides; k++) {
+          const [a, b] = [start + r * sides + k, start + r * sides + ((k + 1) % sides)];
+          if ((step > 0) === out > 0) this.index.push(a, b, c);
+          else this.index.push(b, a, c);
+        }
+      }
+    }
+    this.stuff = before;
     return this;
   }
 
@@ -184,7 +255,10 @@ export class Body<B extends string> {
   }
 
   /** Suma una pieza rígida, o repartida si `grip` es una función de la posición. */
-  add(geo: THREE.BufferGeometry, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), { at = [0, 0, 0], rot = [0, 0, 0], scale = 1, top }: Placement = {}): this {
+  add(geo: THREE.BufferGeometry, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), { at = [0, 0, 0], rot = [0, 0, 0], scale = 1, top, stuff }: Placement = {}): this {
+    const before = this.stuff;
+    if (stuff) this.stuff = stuff;
+    const own = geo.attributes.color as THREE.BufferAttribute | undefined;
     const s: Vec3 = typeof scale === 'number' ? [scale, scale, scale] : scale;
     geo.applyMatrix4(matrix.compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...s)));
     geo.computeBoundingBox();
@@ -198,11 +272,18 @@ export class Body<B extends string> {
     for (let i = 0; i < p.count; i++) {
       point.fromBufferAttribute(p, i);
       across.fromBufferAttribute(n, i);
-      color.copy(low).lerp(high, top ? (point.y - min.y) / (max.y - min.y || 1) : 0);
+      if (own) color.fromBufferAttribute(own, i);
+      else color.copy(low).lerp(high, top ? (point.y - min.y) / (max.y - min.y || 1) : 0);
       this.push(point, across, color, fixed ?? this.grips((grip as (p: THREE.Vector3) => Grip<B>)(point)));
     }
-    if (geo.index) for (let i = 0; i < geo.index.count; i++) this.index.push(start + geo.index.getX(i));
-    else for (let i = 0; i < p.count; i++) this.index.push(start + i);
+    const mirrored = s[0] * s[1] * s[2] < 0;
+    const total = geo.index ? geo.index.count : p.count;
+    for (let i = 0; i < total; i += 3) {
+      const [a, b, c] = [0, 1, 2].map((k) => start + (geo.index ? geo.index.getX(i + k) : i + k)) as [number, number, number];
+      if (mirrored) this.index.push(a, c, b);
+      else this.index.push(a, b, c);
+    }
+    this.stuff = before;
     geo.dispose();
     return this;
   }
@@ -220,23 +301,23 @@ export class Body<B extends string> {
   }
 
   /** Un cordón que pasa por varios puntos. */
-  cord(points: readonly Vec3[], radius: number, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), flat = 1): this {
+  cord(points: readonly Vec3[], radius: number, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), flat = 1, place: Placement = {}, sides = 8): this {
     const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-    const geo = new THREE.TubeGeometry(curve, points.length * 5, radius, 8);
+    const geo = new THREE.TubeGeometry(curve, points.length * 5, radius, sides);
     if (flat !== 1) {
       // Una cinta: se aplasta hacia su propio centro en la dirección que mira al cuerpo.
       const p = geo.attributes.position!;
       const rows = points.length * 5 + 1;
       for (let r = 0; r < rows; r++) {
         curve.getPointAt(r / (rows - 1), along);
-        for (let k = 0; k < 9; k++) {
-          const i = r * 9 + k;
+        for (let k = 0; k <= sides; k++) {
+          const i = r * (sides + 1) + k;
           p.setZ(i, lerp(along.z, p.getZ(i), flat));
         }
       }
       geo.computeVertexNormals();
     }
-    return this.add(geo, paint, grip);
+    return this.add(geo, paint, grip, place);
   }
 
   build(): THREE.BufferGeometry {
@@ -244,6 +325,7 @@ export class Body<B extends string> {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.position, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.normal, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(this.tint, 3));
+    geo.setAttribute('spot', new THREE.Float32BufferAttribute(this.spot, 4));
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(this.skinIndex, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(this.skinWeight, 4));
     geo.setIndex(this.index);
@@ -269,7 +351,7 @@ export function skeleton<B extends string>(plan: readonly (readonly [bone: B, pa
 }
 
 export function skinned<B extends string>(geo: THREE.BufferGeometry, rig: Rig<B>, order: readonly B[], places: readonly Vec3[]): THREE.SkinnedMesh {
-  const mesh = new THREE.SkinnedMesh(geo, toon());
+  const mesh = new THREE.SkinnedMesh(geo, toon({ rim: 0.5 }));
   // La postura de reposo es la del plano, sin depender de cómo esté puesto ahora.
   const inverses = places.map((p) => new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]));
   mesh.bind(new THREE.Skeleton(order.map((name) => rig[name]), inverses), new THREE.Matrix4());

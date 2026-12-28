@@ -10,7 +10,7 @@ import { Dog } from './dog.ts';
 import { Hiker } from './hiker.ts';
 import { landmark } from './landmarks.ts';
 import { clamp, damp, lerp, noise, rng, smooth, TAU } from './math.ts';
-import { BLAZE_COLOR, propGeometry, SWAY, TINT_FROM, TURF } from './props.ts';
+import { BLAZE_COLOR, propGeometry, stampOptions } from './props.ts';
 import type { PropName } from './props.ts';
 import { drawn, flat, INK, PRINT_PARS, ramp, Stamps, world } from './toon.ts';
 import { waterMaterial } from './terrain.ts';
@@ -47,7 +47,7 @@ const PLANS: Record<RouteId, IslandPlan> = {
     goal: { at: [-1.4, -3.3], anchor: [6, 0], yaw: Math.PI / 2, scale: 0.72 },
     plants: [
       ['roble', 30, 0.46, ['#ffffff', '#f2ecc8', '#dfe8cf', '#fff0c8']], ['arbusto', 26, 0.55, ['#ffffff', '#f4e6c0']], ['hierba', 260, 0.75, ['#a9b265', '#8fa05c', '#bdbb70']],
-      ['flor', 46, 0.8, ['#fbf4e2', '#e6b85c', '#d98a6a']], ['oveja', 6, 0.55], ['roca', 6, 0.5],
+      ['flor', 46, 0.8, ['#fbf4e2', '#e6b85c', '#d98a6a']], ['roca', 6, 0.5],
     ],
   },
   hayedo: {
@@ -218,7 +218,7 @@ class Island {
     if (plan.sea !== undefined && biome.sea) {
       const sea = new THREE.Mesh(
         new THREE.CircleGeometry(plan.radius * SEA_REACH, 64).rotateX(-Math.PI / 2),
-        waterMaterial(biome.sea.color, biome.sea.light, fog, { value: new THREE.Vector2() }, plan.radius * SEA_REACH),
+        waterMaterial(biome.sea.color, biome.sea.light, fog, { value: new THREE.Vector2() }, { reach: plan.radius * SEA_REACH }),
       );
       sea.position.y = plan.sea;
       this.group.add(sea);
@@ -365,13 +365,7 @@ class Island {
     const c = new THREE.Color();
     for (const [prop, count, size, tints] of plan.plants) {
       const small = prop === 'hierba' || prop === 'flor' || prop === 'arbustoSeco' || prop === 'seta';
-      const stamps = new Stamps(propGeometry(prop, this.route.blaze), count, {
-        sway: SWAY[prop] ?? 0,
-        tinted: true,
-        tintFrom: TINT_FROM[prop] ?? 0,
-        shadow: !small,
-        side: TURF.has(prop) ? THREE.DoubleSide : THREE.FrontSide,
-      });
+      const stamps = new Stamps(propGeometry(prop, this.route.blaze), count, stampOptions(prop));
       const tall = TALL.has(prop);
       const gap = small ? 0 : tall ? 0.62 : 0.5;
       for (let i = 0; i < count; i++) {

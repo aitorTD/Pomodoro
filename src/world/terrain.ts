@@ -6,7 +6,8 @@ import type { Biome } from './biomes.ts';
 import { landmark } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
 import { lerp, noise, smooth } from './math.ts';
-import { BEND_PARS, PRINT_PARS, ramp, world } from './toon.ts';
+import { brush } from './brush.ts';
+import { BEND_PARS, EDGE_PARS, PRINT_PARS, ramp, world } from './toon.ts';
 
 export interface Halt {
   s: number;
@@ -252,84 +253,139 @@ const t1 = new THREE.Color();
 export const tone = ([from, to]: [string, string], t: number, out: THREE.Color) =>
   out.set(from).lerp(t1.set(to), smooth(0.25, 0.75, t));
 
-const NOISE = /* glsl */ `
-float cell(vec2 p) {
-  p.y = mod(p.y, 96.0);
-  p = fract(p * vec2(0.1231, 0.4567) + 0.17);
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x * 17.0);
-}
-float vnoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(cell(i), cell(i + vec2(1, 0)), f.x), mix(cell(i + vec2(0, 1)), cell(i + vec2(1, 1)), f.x), f.y);
-}
-`;
-
 export function groundMaterial(biome: Biome) {
+  const rgb = (hex: string) => ({ value: new THREE.Color(hex) });
   const uniforms = {
-    uPatch: { value: new THREE.Color(biome.patch[0]) },
-    uRock: { value: new THREE.Color(biome.rock) },
-    uRock2: { value: new THREE.Color(biome.rock2) },
-    uEdge: { value: new THREE.Color(biome.edge) },
-    uPath: { value: new THREE.Color(biome.path) },
+    uPatch: rgb(biome.patch[0]),
+    uRock: rgb(biome.rock),
+    uRock2: rgb(biome.rock2),
+    uEdge: rgb(biome.edge),
+    uPath: rgb(biome.path),
     uStrata: { value: biome.strata ? 1 : 0 },
     uSea: { value: biome.sea ? biome.sea.level : -1e5 },
+    /** Cuánta nieve hay en el suelo, de 0 a 1. */
+    uSnow: { value: 0 },
   };
   const material = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: ramp });
   material.onBeforeCompile = (shader) => {
+    world.uBrush.value ??= brush();
     Object.assign(shader.uniforms, world, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${BEND_PARS}\nattribute vec4 info; varying vec4 vInfo; varying float vUp;`)
+      .replace('#include <common>', `#include <common>\n${BEND_PARS}\nattribute vec4 info; varying vec4 vInfo; varying float vUp, vFar;`)
       .replace(
         '#include <project_vertex>',
         /* glsl */ `
         vInfo = info;
         vUp = normal.y;
-        vec4 mvPosition = viewMatrix * bendWorld(modelMatrix * vec4(transformed, 1.0));
+        vec4 bent = modelMatrix * vec4(transformed, 1.0);
+        vSun = underClouds(bent.xz);
+        vec4 mvPosition = viewMatrix * bendWorld(bent);
+        vFar = -mvPosition.z;
         gl_Position = projectionMatrix * mvPosition;`,
       );
     shader.fragmentShader = shader.fragmentShader
+      .replace('#include <gradientmap_pars_fragment>', EDGE_PARS)
       .replace(
         '#include <common>',
-        `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge, uPath; uniform float uStrata, uSea, uTime;\n${PRINT_PARS}
-        varying vec4 vInfo; varying float vUp;\n${NOISE}`,
+        `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge, uPath; uniform float uStrata, uSea, uSnow, uTime; uniform sampler2D uBrush;\n${PRINT_PARS}
+        varying vec4 vInfo; varying float vUp, vSun, vFar; float gEdge = 0.0;`,
       )
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
         {
+          // Repeticiones que casan con el dibujo de 480 m: 1/60, 1/16, 1/5, 1/1,5 y 1/0,8.
           vec2 q = vInfo.xy;
-          float broad = vnoise(q * 0.055);
-          float wide = vnoise(q * 0.21);
-          float fine = vnoise(q * 0.85);
-          float dab = vnoise(q * vec2(3.1, 2.3));
-          // Aguadas anchas que se funden; el pincel solo se nota en los bordes.
-          float n = broad * 0.5 + wide * 0.32 + fine * 0.18;
-          diffuseColor.rgb = mix(diffuseColor.rgb, uPatch, smoothstep(0.47, 0.54, n + (dab - 0.5) * 0.16) * 0.7);
-          diffuseColor.rgb *= 0.95 + 0.1 * dab;
-          // La roca aparece donde la ladera se empina.
-          float layers = smoothstep(0.35, 0.65, abs(fract(vInfo.w * 0.33 + wide * 0.45) - 0.5) * 2.0);
-          float slabs = smoothstep(0.42, 0.62, vnoise(q * vec2(0.7, 0.32) + vec2(vInfo.w * 0.5, 0.0)));
-          vec3 rock = mix(uRock, uRock2, mix(slabs, layers, uStrata)) * (0.92 + 0.14 * dab);
-          diffuseColor.rgb = mix(diffuseColor.rgb, rock, smoothstep(0.83, 0.74, vUp + (fine - 0.5) * 0.2 + (dab - 0.5) * 0.08));
-          // El camino: tierra pisada, con la orilla comida por la hierba.
-          float away = abs(q.x + (wide - 0.5) * 0.5) + (fine - 0.5) * 0.42 + (dab - 0.5) * 0.3;
-          vec3 dirt = mix(uPath, uEdge, smoothstep(0.55, 0.95, away) * 0.45 + step(0.8, vnoise(q * 5.5)) * 0.22 + (wide - 0.5) * 0.3);
-          diffuseColor.rgb = mix(dirt, diffuseColor.rgb, smoothstep(0.98, 1.16, away));
+          vec4 broad = texture2D(uBrush, q / 60.0) - 0.5;
+          vec4 wide = texture2D(uBrush, q.yx / 16.0 + 0.3) - 0.5;
+          vec4 fine = texture2D(uBrush, q / 5.0) - 0.5;
+          vec4 dab = texture2D(uBrush, q / 1.5) - 0.5;
+          vec4 tiny = texture2D(uBrush, q / 0.8) - 0.5;
+          float close = smoothstep(42.0, 9.0, vFar);
+          gEdge = fine.r * 0.05;
+
+          // Prado: aguada de fondo y pinceladas cortas encima, unas claras y otras oscuras.
+          vec3 field = diffuseColor.rgb;
+          float n = broad.r * 0.9 + wide.r * 0.55 + fine.b * 0.35 + dab.b * 0.16;
+          field = mix(field, uPatch, smoothstep(-0.02, 0.08, n) * 0.46);
+          vec3 sunlit = field * 1.15 + vec3(0.035, 0.028, 0.0);
+          vec3 shady = field * vec3(0.84, 0.88, 0.9);
+          field = mix(field, sunlit, smoothstep(0.1, 0.2, wide.b * 0.6 + fine.r * 0.7) * 0.75);
+          field = mix(field, shady, smoothstep(0.12, 0.2, -fine.r * 0.65 - dab.b * 0.4 - wide.r * 0.3) * 0.6);
+          float strokes = texture2D(uBrush, vec2(q.x / 1.25 + fine.r * 0.35, q.y / 2.0)).g - 0.5;
+          field *= 1.0 + (strokes * 0.3 + tiny.b * 0.2) * close;
+          // Nieve: primero ventisqueros sueltos, luego un manto con lomas azuladas.
+          float cover = uSnow * 1.5 - 0.62 + wide.r * 0.8 + broad.b * 0.4 + fine.r * 0.22;
+          float snowed = smoothstep(0.0, 0.07, cover);
+          vec3 white = mix(vec3(0.95, 0.975, 1.0), vec3(0.74, 0.83, 0.95), smoothstep(0.02, 0.24, broad.r * 0.7 + wide.b * 0.5) * 0.55 + smoothstep(0.14, 0.03, cover) * 0.4);
+          white *= 1.0 + step(0.34, tiny.b) * 0.1 * close;
+          field = mix(field, white, snowed);
+
+          // La roca aflora donde la ladera se empina: repisas claras, caras oscuras y grietas.
+          float up = vUp + fine.r * 0.12 + dab.b * 0.05;
+          float bare = smoothstep(0.835, 0.78, up);
+          float h = vInfo.w;
+          vec4 wall = texture2D(uBrush, vec2(q.y / 6.0, h * 0.11 + fine.r * 0.12)) - 0.5;
+          vec4 face = texture2D(uBrush, vec2(q.y / 2.5 + fine.r * 0.1, h * 0.26)) - 0.5;
+          float layer = h * 0.42 + wide.r * 0.9 + wall.r * 0.35;
+          float bed = fract(layer);
+          float tilt = mix(smoothstep(-0.04, 0.06, wall.r + face.b * 0.3), step(0.45, fract(floor(layer) * 0.61 + 0.2)), uStrata);
+          vec3 rock = mix(uRock, uRock2, tilt * 0.8 + 0.1);
+          rock *= 1.0 + smoothstep(0.86, 1.0, bed) * 0.2 - smoothstep(0.12, 0.0, bed) * 0.28;
+          rock *= 1.0 + face.r * 0.24 + face.b * 0.16 + dab.b * 0.08;
+          rock *= 1.0 - smoothstep(0.12, 0.3, -face.a) * mix(0.26, 0.07, uStrata) * smoothstep(90.0, 20.0, vFar);
+          // Chorreras por donde baja el agua en las paredes de tierra.
+          float runs = texture2D(uBrush, vec2(q.y / 5.0 + fine.r * 0.06, h * 0.03)).g - 0.5;
+          rock *= 1.0 + (runs * 0.34 - smoothstep(0.1, 0.24, -runs) * 0.12) * uStrata;
+          // Hierba que trepa por las repisas.
+          rock = mix(rock, field, smoothstep(0.1, 0.2, wide.b * 0.5 + face.r * 0.6 + (up - 0.7) * 0.8 + snowed * 0.1) * (0.75 - uStrata * 0.45));
+          diffuseColor.rgb = mix(field * (1.0 - smoothstep(0.02, 0.07, abs(up - 0.835) < 0.05 ? 0.05 - abs(up - 0.835) : 0.0) * 0.12), rock, bare);
+
+          // El camino: tierra pisada por el centro, piedrecillas y la orilla comida por la hierba.
+          float away = abs(q.x + wide.r * 0.5) + fine.r * 0.42 + dab.b * 0.2 + strokes * 0.1 * close;
+          float path = smoothstep(1.17, 1.05, away);
+          if (path > 0.0) {
+            vec3 dirt = mix(uPath, uEdge, smoothstep(0.55, 1.05, away + dab.r * 0.2) * 0.5);
+            dirt = mix(dirt, uPath * 1.07, smoothstep(0.42, 0.18, abs(q.x + wide.r * 0.35)) * 0.6);
+            dirt *= 1.0 + fine.r * 0.22 + smoothstep(0.02, 0.12, dab.r) * 0.06 + tiny.b * 0.16 * close;
+            // Cada china tiene su lado al sol y su sombrita.
+            vec2 g = vec2(q.x / 1.25, q.y / 1.25);
+            float a = texture2D(uBrush, g + 0.21).b;
+            float b = texture2D(uBrush, g + vec2(0.214, 0.206)).b;
+            float stone = smoothstep(0.7, 0.735, a) * close;
+            float below = smoothstep(0.69, 0.73, texture2D(uBrush, g + vec2(0.202, 0.219)).b) * close;
+            dirt *= 1.0 - below * 0.24;
+            dirt = mix(dirt, mix(uEdge, uRock2, 0.6) * (1.12 + clamp((a - b) * 5.0, -0.25, 0.3)), stone * 0.85);
+            dirt = mix(dirt, white, smoothstep(0.0, 0.1, cover - 0.25 + smoothstep(0.3, 1.1, away) * 0.4) * 0.9);
+            diffuseColor.rgb = mix(diffuseColor.rgb, dirt, path);
+          }
+          // La hierba da sombra a la orilla.
+          diffuseColor.rgb *= 1.0 - smoothstep(0.09, 0.0, abs(away - 1.13)) * 0.18 * (1.0 - uSnow * 0.7);
+
           float shore = vInfo.w - uSea;
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), smoothstep(0.5, 0.3, shore - 0.3 * sin(uTime * 0.8 + wide * 11.0)) * step(-900.0, uSea) * 0.9);
+          if (uSea > -900.0 && shore < 1.8) {
+            // Cala: arena mojada, y dos lenguas de espuma que van y vienen.
+            diffuseColor.rgb = mix(diffuseColor.rgb, uEdge * 0.85, smoothstep(1.3, 0.5, shore + fine.r * 0.5) * 0.7);
+            float wave = 0.34 * sin(uTime * 0.7 + wide.r * 14.0);
+            float foam = smoothstep(0.62, 0.42, shore - wave + dab.r * 0.4) + smoothstep(0.1, 0.02, abs(shore - 0.75 - wave * 1.2 + fine.r * 0.4)) * 0.6;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), clamp(foam, 0.0, 1.0) * 0.92);
+          }
         }`,
       )
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= vSun;')
       .replace('#include <fog_fragment>', 'gl_FragColor.rgb = printed(gl_FragColor.rgb);\n#include <fog_fragment>');
   };
   material.customProgramCacheKey = () => 'ground';
   return { material, uniforms };
 }
 
-/** Agua de dibujo: un color, otro más claro y destellos que se deslizan. */
-export function waterMaterial(color: string, light: string, fog: THREE.Fog, offset: { value: THREE.Vector2 }, reach = 0): THREE.ShaderMaterial {
+/**
+ * Agua de dibujo: el fondo y el cielo según el ángulo, pinceladas tumbadas que
+ * se deslizan, el reguero del sol y, en lagos y pilas, la orilla con su onda.
+ */
+export function waterMaterial(color: string, light: string, fog: THREE.Fog, offset: { value: THREE.Vector2 }, { reach = 0, rim = 0, calm = 0 } = {}): THREE.ShaderMaterial {
+  world.uBrush.value ??= brush();
   return new THREE.ShaderMaterial({
     transparent: reach > 0,
     uniforms: {
@@ -342,35 +398,63 @@ export function waterMaterial(color: string, light: string, fog: THREE.Fog, offs
       uOffset: offset,
       uSunlit: { value: 1 },
       uReach: { value: reach },
+      uRim: { value: rim },
+      uSunDir: { value: new THREE.Vector3(0.6, 0.5, -0.6) },
+      uSun: { value: new THREE.Color('#ffe9c4') },
+      uSky: { value: new THREE.Color(light) },
     },
     vertexShader: /* glsl */ `
       ${BEND_PARS}
-      uniform vec2 uOffset; varying vec2 vP, vLocal; varying float vDepth;
+      uniform vec2 uOffset; varying vec2 vP, vLocal; varying float vDepth; varying vec3 vRay;
       void main() {
         vec4 p = modelMatrix * vec4(position, 1.0);
         vP = p.xz + uOffset;
         vLocal = position.xz;
-        p.y += sin(uTime * 1.1 + p.x * 0.25) * 0.05;
-        vec4 mv = viewMatrix * bendWorld(p);
+        vSun = underClouds(p.xz);
+        p.y += ${calm ? '0.0' : 'sin(uTime * 1.1 + p.x * 0.25) * 0.05 + sin(uTime * 0.7 + p.z * 0.17) * 0.04'};
+        p = bendWorld(p);
+        vRay = p.xyz - cameraPosition;
+        vec4 mv = viewMatrix * p;
         vDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime, uNear, uFar, uSunlit, uReach; uniform vec3 uColor, uLight, uFog;
-      varying vec2 vP, vLocal; varying float vDepth;
-      ${NOISE}
+      uniform float uTime, uNear, uFar, uSunlit, uReach, uRim; uniform vec3 uColor, uLight, uFog, uSunDir, uSun, uSky;
+      uniform sampler2D uBrush;
+      varying vec2 vP, vLocal; varying float vDepth, vSun; varying vec3 vRay;
       void main() {
         vec2 p = vP;
-        float a = vnoise(p * vec2(0.06, 0.16) + vec2(uTime * 0.03, uTime * 0.02));
-        float b = vnoise(p * vec2(0.28, 1.1) + vec2(-uTime * 0.12, uTime * 0.06));
-        float c = vnoise(p * vec2(0.5, 2.6) + vec2(uTime * 0.2, a * 3.0));
-        vec3 col = mix(uColor, uLight, smoothstep(0.3, 0.8, a) * 0.35 + smoothstep(8.0, 90.0, vDepth) * 0.3);
-        col = mix(col, uLight, smoothstep(0.62, 0.74, b * 0.65 + a * 0.35) * 0.5);
-        col = mix(col, vec3(1.0, 0.98, 0.93), smoothstep(0.84, 0.9, c * 0.7 + b * 0.3) * 0.8);
-        col *= uSunlit;
+        vec3 ray = normalize(vRay);
+        vec4 swell = texture2D(uBrush, p * vec2(0.012, 0.03) + uTime * vec2(0.004, 0.003)) - 0.5;
+        vec2 slip = vec2(swell.r, swell.b) * 0.05;
+        float a = texture2D(uBrush, p * vec2(0.045, 0.16) + slip + uTime * vec2(0.012, -0.018)).r - 0.5;
+        float b = texture2D(uBrush, p * vec2(0.03, 0.115) - slip + uTime * vec2(-0.016, 0.011)).r - 0.5;
+        float ripple = a + b;
+        float glance = pow(1.0 - clamp(-ray.y, 0.0, 1.0), 3.0);
+        vec3 deep = uColor * mix(vec3(0.74, 0.86, 0.94), vec3(1.05), smoothstep(-0.2, 0.2, swell.r));
+        vec3 col = mix(deep, mix(uLight, uSky, 0.45), clamp(glance * 0.8 + 0.06, 0.0, 0.85));
+        // Lomos de ola: cara clara, cara oscura y un hilo de luz en la cresta.
+        col = mix(col, uColor * 0.8, smoothstep(0.05, 0.17, -ripple) * 0.4);
+        col = mix(col, mix(uLight, uSky, 0.3), smoothstep(0.08, 0.17, ripple) * 0.55);
+        float fleck = texture2D(uBrush, p * vec2(0.09, 0.42) + slip * 2.0 + uTime * vec2(-0.02, 0.02)).r - 0.5;
+        float crest = smoothstep(0.32, 0.4, ripple * 0.55 + fleck * 0.75);
+        col = mix(col, vec3(1.0, 0.99, 0.95), crest * 0.75);
+        // Reguero del sol.
+        vec3 mirror = normalize(vec3(ray.x + a * 0.22, -ray.y, ray.z + b * 0.22));
+        float glitter = pow(max(dot(mirror, uSunDir), 0.0), 60.0);
+        col += uSun * smoothstep(0.25, 0.6, glitter + ripple * 0.7 * step(0.02, glitter)) * 0.55 * uSunlit;
+        if (uRim > 0.0) {
+          // Orilla: fondo que clarea y dos ondas que se acercan.
+          float edge = uRim - length(vLocal) + ripple * 0.5;
+          col = mix(mix(col, uLight, 0.35), col, smoothstep(0.0, uRim * 0.28, edge));
+          float lap = fract(edge * 1.1 / max(1.0, uRim * 0.12) + uTime * 0.16);
+          col = mix(col, vec3(1.0, 0.99, 0.95), smoothstep(0.86, 0.93, lap) * smoothstep(1.0, 0.95, lap) * smoothstep(uRim * 0.2, 0.0, edge) * 0.7);
+          col = mix(col, vec3(1.0, 0.99, 0.95), smoothstep(0.14, 0.05, edge) * 0.75);
+        }
+        col *= uSunlit * (0.72 + 0.28 * vSun);
         col = mix(col, uFog, smoothstep(uNear, uFar * 1.3, vDepth) * 0.6);
         // En el menú el agua se deshace en la niebla.
-        float edge = uReach > 0.0 ? 1.0 - smoothstep(0.62, 0.98, length(vLocal) / uReach + (a - 0.5) * 0.3) : 1.0;
+        float edge = uReach > 0.0 ? 1.0 - smoothstep(0.62, 0.98, length(vLocal) / uReach + swell.r * 0.3) : 1.0;
         gl_FragColor = vec4(col, edge);
         #include <colorspace_fragment>
       }`,

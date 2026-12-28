@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { brush, BRUSH_PARS } from './brush.ts';
 import { leafAtlas } from './leaves.ts';
 
 /** Tinta de la interfaz y de los detalles oscuros del mundo. */
@@ -23,6 +24,15 @@ export const world = {
   /** Dónde está la cámara, y si hay que despejar lo que se ponga delante. */
   uEye: { value: new THREE.Vector3() },
   uClear: { value: 0 },
+  /** Lo que se ha movido el origen, para que nubes y rachas no den saltos. */
+  uShift: { value: new THREE.Vector2() },
+  /** Cuánto oscurecen las nubes que pasan. */
+  uCloud: { value: 0 },
+  /** Lo que cubre las superficies que miran al cielo: color y cantidad. */
+  uCap: { value: new THREE.Vector4(1, 1, 1, 0) },
+  /** Color cálido en la frontera entre luz y sombra. */
+  uWarm: { value: new THREE.Vector3(0.3, 0.1, 0.02) },
+  uBrush: { value: null as THREE.Texture | null },
 };
 
 /** Sombra lisa, un borde blando y una luz que crece despacio, como pintura aplicada en dos manos. */
@@ -46,8 +56,18 @@ const leafRamp = gradient(0.2, 0.3);
 export const BEND_PARS = /* glsl */ `
 uniform float uTime;
 uniform vec3 uFocus, uEye;
-uniform float uBend, uClear;
-varying float vRise;
+uniform float uBend, uClear, uCloud;
+uniform vec2 uShift;
+uniform sampler2D uBrush;
+varying float vRise, vSun;
+/** Sombra de las nubes que cruzan: 1 al sol, menos debajo. */
+float underClouds(vec2 p) {
+  return 1.0 - uCloud * smoothstep(0.5, 0.68, textureLod(uBrush, (p + uShift) * 0.0047 + uTime * vec2(0.0031, 0.0011), 0.0).r);
+}
+/** Rachas de viento que recorren el campo, de 0 a 1. */
+float gusts(vec2 p) {
+  return smoothstep(0.32, 0.74, textureLod(uBrush, (p + uShift) * 0.013 - uTime * vec2(0.022, 0.009), 0.0).r);
+}
 vec4 bendWorld(vec4 p) {
   vRise = p.y;
   vec2 d = p.xz - uFocus.xz;
@@ -68,7 +88,18 @@ vec3 misted(vec3 c) {
 }
 `;
 
-const projectBent = (sway: number, leafy: boolean) => /* glsl */ `
+/** La frontera de la sombra se hace a pincel: borde irregular y una pizca de color. */
+export const EDGE_PARS = /* glsl */ `
+uniform sampler2D gradientMap;
+uniform vec3 uWarm;
+vec3 getGradientIrradiance(vec3 normal, vec3 lightDirection) {
+  float d = dot(normal, lightDirection) * 0.5 + 0.5 + gEdge;
+  float v = textureLod(gradientMap, vec2(d, 0.0), 0.0).r;
+  return vec3(v) + uWarm * smoothstep(0.0, 0.3, v) * smoothstep(0.72, 0.3, v);
+}
+`;
+
+const projectBent = (sway: number, leafy: boolean, shadow = false) => /* glsl */ `
 vec4 bentPosition = vec4(transformed, 1.0);
 float grown = 1.0;
 #ifdef USE_INSTANCING
@@ -84,26 +115,29 @@ float grown = 1.0;
   }
 #endif
 bentPosition = modelMatrix * bentPosition;
+${shadow ? '' : 'vSun = underClouds(bentPosition.xz);'}
 ${
   sway > 0
-    ? `{
-  float reach = max(position.y, 0.0) * ${sway.toFixed(3)};
-  bentPosition.x += sin(uTime * 1.3 + bentPosition.x * 0.35 + bentPosition.z * 0.21) * reach;
+    ? `float gust = gusts(bentPosition.xz);
+{
+  float reach = max(position.y, 0.0) * ${sway.toFixed(3)} * (0.45 + gust * 1.5);
+  bentPosition.x += (sin(uTime * 1.3 + bentPosition.x * 0.35 + bentPosition.z * 0.21) + gust * 0.8) * reach;
   bentPosition.z += cos(uTime * 1.0 + bentPosition.z * 0.4) * reach * 0.6;
 }`
-    : ''
+    : 'float gust = 0.4;'
 }
 bentPosition = bendWorld(bentPosition);
 vec4 mvPosition = viewMatrix * bentPosition;
 ${
   leafy
     ? `{
-  // Cada mata de hojas mira siempre a la cámara, con un temblor propio.
+  // Cada lámina mira siempre a la cámara, con un temblor propio.
   float k = length(modelMatrix[0].xyz);
   #ifdef USE_INSTANCING
     k *= length(instanceMatrix[0].xyz) * grown;
   #endif
-  float w = sin(uTime * 1.6 + position.x * 5.0 + position.z * 7.0 + bentPosition.x) * 0.07 * step(0.001, dot(puff, puff));
+  float w = (sin(uTime * 1.6 + position.x * 5.0 + position.z * 7.0 + bentPosition.x) + sin(uTime * 4.7 + position.y * 9.0 + bentPosition.z * 2.0) * 0.4 * gust) * ${sway > 0.05 ? '0.1 + (gust - 0.35) * 0.3' : '0.055 * (0.5 + gust)'};
+  w *= step(0.001, dot(puff, puff));
   mvPosition.xy += mat2(cos(w), sin(w), -sin(w), cos(w)) * puff * k;
 }`
     : ''
@@ -111,44 +145,64 @@ ${
 gl_Position = projectionMatrix * mvPosition;
 `;
 
-function patch(material: THREE.Material, sway: number, { tintFrom = 0, leafy = false, glow = false, turf = false } = {}): void {
+interface Patch { leafy?: boolean; glow?: boolean; turf?: boolean; rim?: number }
+
+function patch(material: THREE.Material, sway: number, { leafy = false, glow = false, turf = false, rim = 0 }: Patch = {}): void {
   material.onBeforeCompile = (shader) => {
+    world.uBrush.value ??= brush();
     Object.assign(shader.uniforms, world);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${BEND_PARS}${leafy ? '\nattribute vec2 puff;' : ''}`)
-      .replace('#include <project_vertex>', projectBent(sway, leafy));
-    if (tintFrom > 0) {
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <color_vertex>',
-        `#include <color_vertex>\nif (position.y < ${tintFrom.toFixed(2)}) vColor.rgb = color.rgb;`,
-      );
+      .replace('#include <common>', `#include <common>\n${BEND_PARS}\nattribute vec4 spot; varying vec4 vSpot; varying float vHigh;${leafy ? '\nattribute vec2 puff;' : ''}`)
+      .replace('#include <project_vertex>', `vSpot = spot;\n${projectBent(sway, leafy)}\n${turf ? 'vColor.rgb *= 0.9 + gust * 0.24;' : ''}
+        ${glow ? 'vHigh = 1.0;' : `vec3 upright = objectNormal;
+        #ifdef USE_INSTANCING
+          upright = mat3(instanceMatrix) * upright;
+        #endif
+        vHigh = normalize(mat3(modelMatrix) * upright).y;`}`);
+    // El tinte de cada copia es para las hojas: troncos y tallos conservan su color.
+    if (leafy) shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nif (spot.w > 0.5 || spot.x > 0.5) vColor.rgb = color.rgb;');
+    if (!glow) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <gradientmap_pars_fragment>', EDGE_PARS)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          diffuseColor.rgb = brushed(diffuseColor.rgb, vHigh);
+          diffuseColor.rgb *= mix(vec3(0.34, 0.38, 0.47), vec3(1.0), openness());`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          reflectedLight.directDiffuse *= vSun;
+          if (lamp()) { reflectedLight.directDiffuse *= 0.12; reflectedLight.indirectDiffuse = diffuseColor.rgb * 0.94; }
+          ${leafy ? `// A contraluz, las hojas dejan pasar el sol.
+          reflectedLight.directDiffuse += diffuseColor.rgb * uWarm * vSun * pow(max(dot(normalize(vViewPosition), -directionalLights[0].direction), 0.0), 3.0) * 1.6;` : ''}
+          ${rim ? `// Un filo de cielo separa la figura del fondo.
+          reflectedLight.indirectDiffuse += hemisphereLights[0].skyColor * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.5) * ${rim.toFixed(2)} * smoothstep(-0.5, 0.7, vHigh);` : ''}`);
     }
     // Una brizna recibe la luz del suelo por las dos caras.
     if (turf) shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${PRINT_PARS}`)
+      .replace('#include <common>', `#include <common>\nvarying float vSun, vHigh;\n${glow ? '' : BRUSH_PARS}\n${PRINT_PARS}`)
       .replace(
         '#include <fog_fragment>',
         `${glow ? '' : 'gl_FragColor.rgb = printed(gl_FragColor.rgb);'}\n#include <fog_fragment>\ngl_FragColor.rgb = misted(gl_FragColor.rgb);`,
       );
   };
-  material.customProgramCacheKey = () => `print:${sway}:${tintFrom}:${leafy}:${glow}:${turf}`;
+  material.customProgramCacheKey = () => `print:${sway}:${leafy}:${glow}:${turf}:${rim}`;
 }
 
 export interface ToonOptions {
   /** Cuánto lo mueve el viento por metro de altura. */
   sway?: number;
   side?: THREE.Side;
-  /** Por debajo de esta altura se ignora el tinte de la copia. */
-  tintFrom?: number;
   leafy?: boolean;
+  /** Hierba: luz del suelo por las dos caras y brillo con el viento. */
+  turf?: boolean;
+  /** Filo de luz de cielo, para figuras que se mueven. */
+  rim?: number;
 }
 
 const toonCache = new Map<string, THREE.MeshToonMaterial>();
 
 /** Material mate. El color sale de los vértices. */
-export function toon({ sway = 0, side = THREE.FrontSide, tintFrom = 0, leafy = false }: ToonOptions = {}): THREE.MeshToonMaterial {
-  const key = `${sway}|${side}|${tintFrom}|${leafy}`;
+export function toon({ sway = 0, side = THREE.FrontSide, leafy = false, turf = false, rim = 0 }: ToonOptions = {}): THREE.MeshToonMaterial {
+  const key = `${sway}|${side}|${leafy}|${turf}|${rim}`;
   const hit = toonCache.get(key);
   if (hit) return hit;
   const material = new THREE.MeshToonMaterial({
@@ -157,7 +211,7 @@ export function toon({ sway = 0, side = THREE.FrontSide, tintFrom = 0, leafy = f
     vertexColors: true,
     ...(leafy && { map: leafAtlas(), alphaTest: 0.4, alphaToCoverage: true, shadowSide: THREE.DoubleSide }),
   });
-  patch(material, sway, { tintFrom, leafy, turf: side === THREE.DoubleSide });
+  patch(material, sway, { leafy, turf, rim });
   toonCache.set(key, material);
   return material;
 }
@@ -168,10 +222,11 @@ function leafShadow(): THREE.MeshDepthMaterial {
   if (leafDepth) return leafDepth;
   leafDepth = new THREE.MeshDepthMaterial({ map: leafAtlas(), alphaTest: 0.4 });
   leafDepth.onBeforeCompile = (shader) => {
+    world.uBrush.value ??= brush();
     Object.assign(shader.uniforms, world);
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${BEND_PARS}\nattribute vec2 puff;`)
-      .replace('#include <project_vertex>', projectBent(0, true));
+      .replace('#include <project_vertex>', projectBent(0, true, true));
   };
   leafDepth.customProgramCacheKey = () => 'leaf-shadow';
   return leafDepth;
@@ -207,9 +262,9 @@ export function drawn(geo: THREE.BufferGeometry): THREE.Mesh {
 export class Stamps {
   readonly mesh: THREE.InstancedMesh;
 
-  constructor(geo: THREE.BufferGeometry, count: number, { sway = 0, tinted = false, tintFrom = 0, shadow = true, side = THREE.FrontSide as THREE.Side } = {}) {
+  constructor(geo: THREE.BufferGeometry, count: number, { sway = 0, tinted = false, shadow = true, turf = false } = {}) {
     const leafy = isLeafy(geo);
-    this.mesh = new THREE.InstancedMesh(geo, toon({ sway, tintFrom, leafy, side }), count);
+    this.mesh = new THREE.InstancedMesh(geo, toon({ sway, leafy, turf }), count);
     if (leafy) this.mesh.customDepthMaterial = leafShadow();
     this.mesh.castShadow = shadow;
     this.mesh.receiveShadow = !shadow;

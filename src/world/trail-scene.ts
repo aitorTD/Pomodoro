@@ -8,13 +8,14 @@ import { Birds, drift, FarLand, Mood, Sky } from './backdrop.ts';
 import { BIOMES } from './biomes.ts';
 import type { Scatter } from './biomes.ts';
 import { Dog } from './dog.ts';
+import { Beam, Fabric, Fire, smoke, spout, trough } from './effects.ts';
 import { Hiker } from './hiker.ts';
 import type { Pose } from './hiker.ts';
 import { signboard } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
 import { angleDelta, clamp, damp, dampAngle, lerp, rng, smooth, TAU } from './math.ts';
-import { BLAZE_COLOR, propGeometry, SWAY, TINT_FROM, TURF } from './props.ts';
-import { drawn, flat, Stamps, world } from './toon.ts';
+import { BLAZE_COLOR, propGeometry, stampOptions, TURF } from './props.ts';
+import { drawn, Stamps, world } from './toon.ts';
 import { CHUNK, GroundChunk, groundMaterial, tone, Trail, waterMaterial } from './terrain.ts';
 import type { Halt } from './terrain.ts';
 
@@ -63,20 +64,6 @@ const SHOT_SECONDS = 55;
 const REST_NEAR = 20;
 const REST_FAR = 26;
 
-let hazeMap: THREE.CanvasTexture | undefined;
-/** Mancha redonda y difusa para el humo. */
-function haze(): THREE.CanvasTexture {
-  if (hazeMap) return hazeMap;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 64;
-  const c = canvas.getContext('2d')!;
-  const fade = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-  for (const [at, alpha] of [[0, 1], [0.35, 0.62], [0.7, 0.16], [1, 0]] as const) fade.addColorStop(at, `rgb(255 255 255 / ${alpha})`);
-  c.fillStyle = fade;
-  c.fillRect(0, 0, 64, 64);
-  return (hazeMap = new THREE.CanvasTexture(canvas));
-}
-
 export class TrailScene {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(42, 1, 0.25, 900);
@@ -89,6 +76,11 @@ export class TrailScene {
   private readonly drift: THREE.Points | null;
   private readonly sun = new THREE.DirectionalLight();
   private readonly ambient = new THREE.HemisphereLight();
+  /** Luz de la hoguera, en las rutas que tienen una. */
+  private readonly hearth: THREE.PointLight | null = null;
+  private nearest: Halt | null = null;
+  /** De 0, pleno sol, a 1, noche. */
+  private dark = 0;
   private readonly fog: THREE.Fog;
   private readonly ground;
   private readonly chunks: { chunk: GroundChunk; index: number; at: THREE.Vector3 }[] = [];
@@ -154,17 +146,15 @@ export class TrailScene {
       this.scene.add(chunk.mesh);
     }
     for (const rule of biome.scatter) {
-      const stamps = new Stamps(propGeometry(rule.prop, route.blaze), rule.count * SLOTS, {
-        sway: SWAY[rule.prop] ?? 0,
-        tinted: true,
-        tintFrom: TINT_FROM[rule.prop] ?? 0,
-        shadow: !TURF.has(rule.prop) && rule.prop !== 'flor',
-        side: TURF.has(rule.prop) ? THREE.DoubleSide : THREE.FrontSide,
-      });
+      const stamps = new Stamps(propGeometry(rule.prop, route.blaze), rule.count * SLOTS, stampOptions(rule.prop));
       this.layers.push({ rule, stamps });
       this.scene.add(stamps.mesh);
     }
 
+    if (this.trail.halts.some(({ mark }) => mark.fire)) {
+      this.hearth = new THREE.PointLight('#ff9d52', 0, 11, 1.5);
+      this.scene.add(this.hearth);
+    }
     this.halts = this.trail.halts.map((halt) => this.buildHalt(halt));
 
     const sign = signboard(title, detail, BLAZE_COLOR[route.blaze]);
@@ -191,8 +181,8 @@ export class TrailScene {
     this.dog.wear(look);
   }
 
-  private water(color: string, light: string): THREE.ShaderMaterial {
-    const material = waterMaterial(color, light, this.fog, this.waterOffset);
+  private water(color: string, light: string, options = {}): THREE.ShaderMaterial {
+    const material = waterMaterial(color, light, this.fog, this.waterOffset, options);
     this.waters.push(material);
     return material;
   }
@@ -207,54 +197,58 @@ export class TrailScene {
     const moves: ((time: number) => void)[] = [];
 
     if (mark.fire) {
-      const flames = (['#ff6b2c', '#ffa62b', '#ffe36e'] as const).map((color, i) => {
-        // Las capas de fuera se ven solo por dentro, para que asome la llama clara.
-        const flame = new THREE.Mesh(flameGeometry(0.36 - i * 0.09, 1.1 - i * 0.27), flat(color, i < 2 ? THREE.BackSide : THREE.FrontSide));
-        flame.position.set(...mark.fire!);
-        group.add(flame);
-        return flame;
+      const fire = new Fire(mark.fire);
+      const base = local({ at, turn }, mark.fire[0], mark.fire[2], new THREE.Vector3());
+      group.add(fire.group);
+      moves.push((time) => {
+        const flicker = fire.update(time, this.dark);
+        if (!this.hearth || this.nearest !== halt) return;
+        this.hearth.position.copy(base).sub(this.origin).setY(base.y - this.origin.y + 0.75);
+        this.hearth.intensity = flicker * lerp(1.2, 9, this.dark);
       });
-      moves.push((t) => flames.forEach((f, i) => {
-        f.scale.set(1 + Math.sin(t * 9 + i) * 0.1, 0.95 + Math.sin(t * 13 + i * 2) * 0.16 + Math.sin(t * 7.3) * 0.08, 1);
-        f.rotation.y = t * (1.4 + i);
-        f.rotation.z = Math.sin(t * 5 + i) * 0.08;
-      }));
     }
-    const smokeAt = mark.smoke ?? (mark.fire ? [mark.fire[0], mark.fire[1] + 1.3, mark.fire[2]] : null);
-    if (smokeAt) {
-      const size = mark.smoke ? 1.5 : 0.8;
-      const puffs = Array.from({ length: 11 }, () => {
-        const puff = new THREE.Sprite(new THREE.SpriteMaterial({ map: haze(), color: '#e9e6dd', depthWrite: false, transparent: true }));
-        group.add(puff);
-        return puff;
-      });
-      moves.push((t) => puffs.forEach((puff, i) => {
-        const life = (t * 0.09 + i / puffs.length) % 1;
-        puff.position.set(smokeAt[0] + Math.sin(life * 4 - t * 0.3) * 0.5 * life, smokeAt[1] + life * 3.6, smokeAt[2] + life * life * 1.6);
-        puff.scale.setScalar(size * (0.3 + life));
-        puff.material.opacity = Math.min(1, life * 8) * (1 - life) ** 1.4 * 0.5;
-      }));
-    }
+    if (mark.smoke) group.add(smoke(mark.smoke, 1.05));
+    else if (mark.fire) group.add(smoke([mark.fire[0], mark.fire[1] + 1.15, mark.fire[2]], 0.62, 0.6));
     if (mark.flag) {
       const { at: pole, color, size } = mark.flag;
-      const geo = new THREE.PlaneGeometry(1.5 * size, 0.85 * size, 12, 1).translate(0.75 * size, 0, 0);
-      const flag = new THREE.Mesh(geo, flat(color, THREE.DoubleSide));
-      flag.position.set(pole[0], pole[1] - 0.45 * size, pole[2]);
-      group.add(flag);
-      const p = geo.attributes.position as THREE.BufferAttribute;
-      moves.push((t) => {
-        for (let i = 0; i < p.count; i++) {
-          const x = p.getX(i);
-          p.setZ(i, Math.sin(x * 3.4 - t * 6.5) * 0.13 * Math.min(1, x));
-        }
-        p.needsUpdate = true;
-      });
+      const flag = new Fabric({ w: 1.5 * size, h: 0.9 * size, color, band: '#fff6e2' });
+      flag.mesh.position.set(pole[0] + 0.04, pole[1] - 0.5 * size, pole[2]);
+      group.add(flag.mesh);
+      moves.push((time) => flag.update(time));
+    }
+    for (const { at: pin, yaw, ...cloth } of mark.cloths ?? []) {
+      const sheet = new Fabric({ ...cloth, hung: true, band: '#fff6e2' });
+      sheet.mesh.position.set(...pin);
+      sheet.mesh.rotation.y = yaw;
+      group.add(sheet.mesh);
+      moves.push((time) => sheet.update(time + pin[2]));
+    }
+    if (mark.spout) group.add(spout(mark.spout.from, mark.spout.to));
+    if (mark.basinWater) {
+      const { x, z, w, d, y } = mark.basinWater;
+      const water = trough(w, d, mark.spout ? [mark.spout.to[0] - x, mark.spout.to[2] - z] : undefined);
+      water.position.set(x, y, z);
+      group.add(water);
+    }
+    if (mark.beam) {
+      const beam = new Beam(mark.beam);
+      group.add(beam.group);
+      moves.push((time) => beam.update(time, this.dark, this.camera.position));
     }
     if (mark.pool) {
       const { water } = this.trail.biome;
-      const disc = new THREE.Mesh(new THREE.RingGeometry(0.01, mark.pool.r, 48, 9).rotateX(-Math.PI / 2), this.water(water.color, water.light));
+      const disc = new THREE.Mesh(new THREE.RingGeometry(0.01, mark.pool.r, 48, 9).rotateX(-Math.PI / 2), this.water(water.color, water.light, { rim: mark.pool.r, calm: 1 }));
       disc.position.set(mark.pool.x, mark.pool.y, mark.pool.z);
       group.add(disc);
+    }
+    if (mark.boat) {
+      const boat = drawn(mark.boat.geo);
+      const [x, y, z] = mark.boat.at;
+      group.add(boat);
+      moves.push((time) => {
+        boat.position.set(x + Math.sin(time * 0.31) * 0.05, y + Math.sin(time * 1.1) * 0.022, z + Math.sin(time * 0.23) * 0.08);
+        boat.rotation.set(Math.sin(time * 0.9) * 0.018, mark.boat!.yaw + Math.sin(time * 0.27) * 0.07, Math.sin(time * 1.25) * 0.035);
+      });
     }
     this.scene.add(group);
     return { halt, group, at, turn, animate: (time) => moves.forEach((move) => move(time)) };
@@ -357,6 +351,7 @@ export class TrailScene {
     for (const view of this.halts) view.group.position.copy(view.at).sub(this.origin);
     this.board.position.copy(this.boardAt).sub(this.origin);
     this.waterOffset.value.set(this.origin.x, this.origin.z % 480);
+    world.uShift.value.set(this.origin.x, this.origin.z);
   }
 
   /* ---------------------------------------------------------------- */
@@ -457,6 +452,9 @@ export class TrailScene {
     this.updateDog(dt, s, time, pose, resting || arrived !== null ? this.halts[place.segment.index]! : null, arrived !== null);
 
     // 3. Paradas a la vista.
+    this.nearest = trail.nearest(s);
+    this.dark = Math.max(this.mood.stars, (1 - smooth(0.22, 0.5, this.mood.sunHeight)) * 0.7);
+    if (this.hearth) this.hearth.intensity = 0;
     for (const view of this.halts) {
       view.group.visible = Math.abs(view.halt.s - s) < 125;
       if (view.group.visible) view.animate(time);
@@ -534,7 +532,17 @@ export class TrailScene {
     this.ambient.groundColor.copy(mood.shade).lerp(color.set(this.trail.biome.patch[0]), 0.35).multiplyScalar(0.92);
     this.ambient.intensity = mood.shadePower;
     tone(this.trail.biome.patch, progress, ground.uniforms.uPatch.value);
-    for (const water of this.waters) water.uniforms.uSunlit!.value = lerp(1, 0.45, mood.stars);
+    const [from, to] = this.trail.biome.snow ?? [0, 0];
+    const snow = lerp(from, to, smooth(0.2, 0.7, progress));
+    ground.uniforms.uSnow.value = snow;
+    world.uCap.value.set(0.93, 0.96, 1, snow);
+    world.uCloud.value = (this.trail.biome.clouds ?? 0.26) * (1 - mood.stars);
+    for (const { uniforms } of this.waters) {
+      uniforms.uSunlit!.value = lerp(1, 0.45, mood.stars);
+      uniforms.uSunDir!.value.copy(this.sky.sunDirection);
+      uniforms.uSun!.value.copy(mood.sun);
+      uniforms.uSky!.value.copy(mood.skyTop);
+    }
 
     // La sombra avanza de texel en texel para que los bordes no tiemblen.
     const texel = (SHADOW_REACH * 2) / this.sun.shadow.mapSize.x;
@@ -665,14 +673,8 @@ const shift = new THREE.Vector3();
 const right = new THREE.Vector3();
 const up = new THREE.Vector3();
 
-/** Gota con la punta hacia arriba. */
-function flameGeometry(radius: number, height: number): THREE.BufferGeometry {
-  const profile = [[0, 0], [0.72, 0.06], [1, 0.24], [0.86, 0.45], [0.5, 0.68], [0.2, 0.87], [0, 1]];
-  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r! * radius, y! * height)), 9);
-}
-
 /** Del espacio de una parada a coordenadas absolutas, a ras de su suelo. */
-function local(view: HaltView, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+function local(view: Pick<HaltView, 'at' | 'turn'>, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
   const k = view.turn === 0 ? 1 : -1;
   return out.set(view.at.x + x * k, view.at.y, view.at.z + z * k);
 }
