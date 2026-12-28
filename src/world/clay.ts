@@ -43,9 +43,14 @@ export class Clay<B extends string> {
       low: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.min(a[2], b[2]) - r],
       high: [Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r, Math.max(a[2], b[2]) + r],
       distance: (x, y, z) => {
-        const [px, py, pz] = [x - a[0], y - a[1], z - a[2]];
+        const px = x - a[0];
+        const py = y - a[1];
+        const pz = z - a[2];
         const t = Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / l2));
-        return Math.hypot(px - dx * t, py - dy * t, pz - dz * t) - (ra + (rb - ra) * (t * t * (3 - 2 * t) * 0.5 + t * 0.5));
+        const ex = px - dx * t;
+        const ey = py - dy * t;
+        const ez = pz - dz * t;
+        return Math.sqrt(ex * ex + ey * ey + ez * ez) - (ra + (rb - ra) * (t * t * (3 - 2 * t) * 0.5 + t * 0.5));
       },
     });
     return this;
@@ -60,10 +65,14 @@ export class Clay<B extends string> {
       bone, melt, carve,
       low: [at[0] - r, at[1] - r, at[2] - r], high: [at[0] + r, at[1] + r, at[2] + r],
       distance: (x, y, z) => {
-        let [px, py, pz] = [x - at[0], y - at[1], z - at[2]];
-        if (e) [px, py, pz] = [e[0]! * px + e[4]! * py + e[8]! * pz, e[1]! * px + e[5]! * py + e[9]! * pz, e[2]! * px + e[6]! * py + e[10]! * pz];
-        const k0 = Math.hypot(px / a, py / b, pz / c);
-        const k1 = Math.hypot(px / (a * a), py / (b * b), pz / (c * c));
+        const dx = x - at[0];
+        const dy = y - at[1];
+        const dz = z - at[2];
+        const px = (e ? e[0]! * dx + e[4]! * dy + e[8]! * dz : dx) / a;
+        const py = (e ? e[1]! * dx + e[5]! * dy + e[9]! * dz : dy) / b;
+        const pz = (e ? e[2]! * dx + e[6]! * dy + e[10]! * dz : dz) / c;
+        const k0 = Math.sqrt(px * px + py * py + pz * pz);
+        const k1 = Math.sqrt((px * px) / (a * a) + (py * py) / (b * b) + (pz * pz) / (c * c));
         return k1 < 1e-9 ? -Math.min(a, b, c) : (k0 * (k0 - 1)) / k1;
       },
     });
@@ -73,6 +82,13 @@ export class Clay<B extends string> {
   private distance(x: number, y: number, z: number): number {
     let d = 1e3;
     for (const lump of this.lumps) {
+      // Lo que queda más lejos que la fusión no cambia nada: basta con mirar su caja.
+      const { low, high } = lump;
+      const bx = Math.max(low[0] - x, x - high[0], 0);
+      const by = Math.max(low[1] - y, y - high[1], 0);
+      const bz = Math.max(low[2] - z, z - high[2], 0);
+      const reach = (lump.carve ? -d : d) + lump.melt;
+      if (reach < 0 || bx * bx + by * by + bz * bz > reach * reach) continue;
       const one = lump.distance(x, y, z);
       d = lump.carve ? -melted(-d, one, lump.melt) : melted(d, one, lump.melt);
     }
@@ -95,15 +111,23 @@ export class Clay<B extends string> {
 
   /** Qué huesos mandan en un punto: los de los volúmenes que tiene más cerca. */
   grip(soft: number): (p: THREE.Vector3) => readonly (readonly [B, number])[] {
-    return (p) => {
-      const near = this.lumps.filter((lump) => !lump.carve).map((lump) => [lump.bone, lump.distance(p.x, p.y, p.z)] as const);
-      const best = Math.min(...near.map(([, d]) => d));
+    const solid = this.lumps.filter((lump) => !lump.carve);
+    const near = new Float64Array(solid.length);
+    return ({ x, y, z }) => {
+      let best = Infinity;
+      solid.forEach(({ low, high, distance }, i) => {
+        // A más de esta distancia de su caja ya no pesaría nada.
+        const [bx, by, bz] = [Math.max(low[0] - x, x - high[0], 0), Math.max(low[1] - y, y - high[1], 0), Math.max(low[2] - z, z - high[2], 0)];
+        const reach = best + soft * 4.7;
+        near[i] = reach > 0 && bx * bx + by * by + bz * bz > reach * reach ? Infinity : distance(x, y, z);
+        best = Math.min(best, near[i]!);
+      });
       const sum = new Map<B, number>();
-      for (const [bone, d] of near) {
-        const w = Math.exp(-(d - best) / soft);
+      solid.forEach(({ bone }, i) => {
+        const w = Math.exp(-(near[i]! - best) / soft);
         // Dos volúmenes del mismo hueso no suman el doble.
         if (w > 0.01) sum.set(bone, Math.max(sum.get(bone) ?? 0, w));
-      }
+      });
       return [...sum];
     };
   }
@@ -122,7 +146,7 @@ export class Clay<B extends string> {
         for (let i = 0; i <= nx; i += block) {
           const c = (block - 1) / 2;
           const d = this.distance(low[0]! + (i + c) * cell, low[1]! + (j + c) * cell, low[2]! + (k + c) * cell);
-          const far = Math.abs(d) > cell * block * 1.5;
+          const far = Math.abs(d) > cell * block * 1.15;
           for (let kk = k; kk < Math.min(k + block, nz + 1); kk++) {
             for (let jj = j; jj < Math.min(j + block, ny + 1); jj++) {
               for (let ii = i; ii < Math.min(i + block, nx + 1); ii++) {

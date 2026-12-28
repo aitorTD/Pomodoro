@@ -10,13 +10,19 @@ import { BEND_PARS, toon, world } from './toon.ts';
 /* Ovejas                                                               */
 /* ------------------------------------------------------------------ */
 
+/** Modelar lana cuesta: cada pieza se hace una sola vez. */
+function once(make: () => THREE.BufferGeometry): () => THREE.BufferGeometry {
+  let made: THREE.BufferGeometry | undefined;
+  return () => (made ??= make());
+}
+
 const NAPE = [0, 0.63, 0.34] as const;
 const LEGS = [[0.115, 0.4, 0.24], [-0.115, 0.4, 0.24], [0.12, 0.4, -0.24], [-0.12, 0.4, -0.24]] as const;
 const WOOL = '#efe5cf';
 const FACE = '#54443d';
 const curl = (x: number, y: number, z: number, k: number) => k * (noise(x * 21 + z * 9, y * 21 + 3) + noise(z * 19 - y * 6, x * 19 + 7) * 0.8);
 
-function woolBody(): THREE.BufferGeometry {
+const woolBody = once(() => {
   const clay = new Clay<'o'>(0.05);
   clay.limb('o', [0, 0.56, -0.24], [0, 0.57, 0.22], 0.235, 0.225).ball('o', [0, 0.5, 0], [0.235, 0.2, 0.33]).ball('o', [0, 0.66, -0.3], [0.13, 0.12, 0.12])
     .ball('o', NAPE, [0.13, 0.15, 0.13]).limb('o', [0, 0.6, -0.43], [0, 0.42, -0.5], 0.05, 0.032, 0.03);
@@ -24,10 +30,10 @@ function woolBody(): THREE.BufferGeometry {
   const s = new Sculpt(3).of('pelaje');
   s.add(clay.skin(0.041, (p) => blend('#cdbda0', WOOL, smooth(0.3, 0.62, p.y + noise(p.x * 9, p.z * 9) * 0.06))), '#ffffff');
   return s.build({ cells: 30 });
-}
+});
 
 /** La cabeza, con el origen en la nuca, para poder bajarla a la hierba. */
-function woolHead(): THREE.BufferGeometry {
+const woolHead = once(() => {
   const clay = new Clay<'o'>(0.03);
   clay.limb('o', [0, -0.02, 0], [0, 0.12, 0.13], 0.1, 0.075).limb('o', [0, 0.15, 0.16], [0, 0.065, 0.32], 0.066, 0.04).ball('o', [0, 0.05, 0.335], [0.04, 0.034, 0.03]).ball('o', [0, 0.205, 0.13], [0.07, 0.045, 0.06]);
   clay.rough = (x, y, z) => curl(x, y, z, 0.011) * smooth(0.21, 0.15, z);
@@ -40,14 +46,14 @@ function woolHead(): THREE.BufferGeometry {
     s.ball(0.007, '#241c1c', { at: [k * 0.016, 0.055, 0.36], stuff: 'liso' }, 5);
   }
   return s.build({ cells: 26, ground: false });
-}
+});
 
-function woolLeg(): THREE.BufferGeometry {
+const woolLeg = once(() => {
   const s = new Sculpt(5).of('pelaje');
   s.limb([[0, 0.04, 0], [0, -0.16, 0.012], [0, -0.35, 0]], [0.05, 0.029, 0.026], FACE, { sides: 7, steps: 3 });
   s.tube(0.03, 0.036, 0.05, '#2a2220', { at: [0, -0.375, 0.006], stuff: 'liso' }, 7);
   return s.build({ shade: false });
-}
+});
 
 /** Una oveja quieta, de una pieza, para el menú y el vestidor. */
 export function sheep(grazing = true): THREE.BufferGeometry {

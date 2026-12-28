@@ -113,8 +113,8 @@ function planet(): THREE.Mesh {
 
 /** Qué crece en el planeta: cuántos, tamaño y a qué distancia del camino. */
 const GARDEN: [PropName, number, number, number, number, string[]?][] = [
-  ['roble', 9, 0.34, 0.42, 1.15, ['#ffffff', '#f2ecc8', '#dfe8cf']],
-  ['pino', 6, 0.36, 0.46, 1.15],
+  ['roble', 14, 0.34, 0.42, 1.15, ['#ffffff', '#f2ecc8', '#dfe8cf']],
+  ['pino', 10, 0.36, 0.46, 1.15],
   ['arbusto', 12, 0.4, 0.26, 1.1, ['#ffffff', '#f4e6c0', '#dce8d0']],
   ['roca', 8, 0.4, 0.24, 1.1],
   ['oveja', 4, 0.42, 0.3, 0.6],

@@ -163,7 +163,7 @@ vec3 brushed(vec3 c, float up) {
     c = mix(c, mix(c, vec3(1.0, 0.94, 0.82), 0.4), max(thin.x, thin.y) * fade);
   }
   // La piel y el pelo dejan pasar luz: su sombra es más suave y empieza más tarde.
-  gSoft = kind == ${kinds.piel} ? 1.0 : kind == ${kinds.pelo} || kind == ${kinds.pelaje} ? 0.45 : 0.0;
+  gSoft = kind == ${kinds.piel} ? 1.0 : kind == ${kinds.punto} ? 0.7 : kind == ${kinds.pelo} || kind == ${kinds.pelaje} ? 0.45 : 0.0;
   // Una mancha ancha por encima, para que el trazo no se repita en lo grande.
   if (kind == ${kinds.piedra} || kind == ${kinds.cal} || kind == ${kinds.estrato}) mark += (texture2D(uBrush, p.xz * 0.19 + p.y * vec2(0.13, 0.21)).r - 0.5) * 0.3;
   if (kind == ${kinds.estrato}) {

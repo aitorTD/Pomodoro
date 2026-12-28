@@ -110,7 +110,8 @@ const EARS: Record<Breed['ear'], { root: Vec3; tip: Vec3; path: readonly Vec3[];
 
 const soft = (c: THREE.ColorRepresentation, k: number) => blend(c, k < 0 ? '#1c2230' : '#fff6e6', Math.abs(k));
 
-export function dogGeometry(look: Look, { breed, plan, limbs }: Build): THREE.BufferGeometry {
+/** El cuerpo del perro o, con `scarf`, solo su pañuelo, que cambia de color sin rehacer lo demás. */
+export function dogGeometry(look: Look, { breed, plan, limbs }: Build, scarf = false): THREE.BufferGeometry {
   const b = new Body<Bone>(plan.map(([name]) => name));
   const at = Object.fromEntries(plan.map(([name, , p]) => [name, p])) as Record<Bone, Vec3>;
   const { high, long, chest, belly, wide, leg: w, head: h, muzzle: m, shag } = breed;
@@ -238,6 +239,39 @@ export function dogGeometry(look: Look, { breed, plan, limbs }: Build): THREE.Bu
       return k < 0.02 ? 0 : k * (0.012 + 0.017 * noise(x * 26 + z * 14, y * 9 + z * 5));
     };
   }
+  /* ---------- Pañuelo, a juego con la ropa de quien lo pasea ---------- */
+  if (scarf) {
+    const kerchief = CLOTHS[look.hatColor]!;
+    const hem = blend(kerchief, '#f3ead4', 0.55);
+    const mid = mix(n, c, 0.4);
+    const slope = Math.atan2(c[2] - n[2], c[1] - n[1]) * 0.85;
+    const [ay, az] = [Math.cos(slope), Math.sin(slope)];
+    const ringR = lerp(chest * 0.62, breed.nape * h * 1.08, 0.72) * (shag > 0.5 ? 1.2 : 1.1);
+    const drape = (a: number, down: number, lift: number): Vec3 => {
+      const r = ringR * 0.8 + down * 0.2;
+      const [sx, f] = [Math.sin(a) * r, Math.cos(a) * r];
+      // Se apoya en el pelo: ni lo atraviesa ni flota.
+      return clay.settle([mid[0] + sx, mid[1] - az * f - ay * down, mid[2] + ay * f - az * down * 0.55], ringR * 0.09 + lift, true);
+    };
+    // Al cuello, se mueve como la piel que tiene debajo; el pico cuelga suelto.
+    const hold = clay.grip(w * 0.36);
+    const pin = plan.find(([name]) => name === 'scarf')![2];
+    const cling = (p: THREE.Vector3): Grip<Bone> => {
+      const loose = smooth(-0.12, 0.4, (pin[1] - p.y) / ringR) * smooth(-0.9, -0.2, (p.z - pin[2]) / ringR);
+      return [['scarf', loose], ...(hold(under.set(...clay.settle([p.x, p.y, p.z]))) as [Bone, number][]).map(([bone, k]) => [bone, k * (1 - loose)] as const)];
+    };
+    b.of('tela');
+    const reach = (a: number) => ringR * (0.2 + 1.35 * Math.max(0, 1 - Math.abs(a) / 1.3));
+    b.add(grid(40, 10, (u, v) => {
+      const a = (u - 0.5) * TAU;
+      return drape(a, lerp(-0.14 * ringR, reach(a), v), 0.035 * ringR * (1 + Math.sin(a * 7 + v * 3)) * (1 - v) + 0.06 * ringR * Math.sin(Math.min(1, v * 3) * Math.PI));
+    }, (u, v) => { const a = (u - 0.5) * TAU; return blend(v > 0.86 && Math.abs(a) < 1.25 ? hem : kerchief, '#1c2230', 0.12 * (0.5 + 0.5 * Math.sin(a * 7 + v * 3)) * (1 - v)); }, { loop: true, flip: true }), '#ffffff', cling);
+    const knot = drape(Math.PI, 0.02 * ringR, 0.08 * ringR);
+    b.ball(ringR * 0.2, kerchief, 'neck', { at: knot, scale: [1.25, 0.95, 0.9] }, 10);
+    for (const s of [-1, 1]) b.add(lock([knot, [knot[0] + s * ringR * 0.36, knot[1] + ringR * 0.16, knot[2] - ringR * 0.16], [knot[0] + s * ringR * 0.62, knot[1] - ringR * 0.04, knot[2] - ringR * 0.22]], () => [0, 1, -0.4], ringR * 0.36, ringR * 0.06, 0.4), kerchief, 'neck', { top: hem });
+    return b.build();
+  }
+
   const skin = clay.skin(breed.cell, coat);
   b.of('pelaje').add(skin, '#ffffff', clay.grip(w * 0.36) as (p: THREE.Vector3) => Grip<Bone>);
 
@@ -307,35 +341,6 @@ export function dogGeometry(look: Look, { breed, plan, limbs }: Build): THREE.Bu
   }
   b.seal(56, 0.72);
 
-  /* ---------- Pañuelo, a juego con la ropa de quien lo pasea ---------- */
-  const kerchief = CLOTHS[look.hatColor]!;
-  const hem = blend(kerchief, '#f3ead4', 0.55);
-  const mid = mix(n, c, 0.4);
-  const slope = Math.atan2(c[2] - n[2], c[1] - n[1]) * 0.85;
-  const [ay, az] = [Math.cos(slope), Math.sin(slope)];
-  const ringR = lerp(chest * 0.62, breed.nape * h * 1.08, 0.72) * (shag > 0.5 ? 1.2 : 1.1);
-  const drape = (a: number, down: number, lift: number): Vec3 => {
-    const r = ringR * 0.8 + down * 0.2;
-    const [sx, f] = [Math.sin(a) * r, Math.cos(a) * r];
-    // Se apoya en el pelo: ni lo atraviesa ni flota.
-    return clay.settle([mid[0] + sx, mid[1] - az * f - ay * down, mid[2] + ay * f - az * down * 0.55], ringR * 0.09 + lift, true);
-  };
-  // Al cuello, se mueve como la piel que tiene debajo; el pico cuelga suelto.
-  const hold = clay.grip(w * 0.36);
-  const pin = plan.find(([name]) => name === 'scarf')![2];
-  const cling = (p: THREE.Vector3): Grip<Bone> => {
-    const loose = smooth(-0.12, 0.4, (pin[1] - p.y) / ringR) * smooth(-0.9, -0.2, (p.z - pin[2]) / ringR);
-    return [['scarf', loose], ...(hold(under.set(...clay.settle([p.x, p.y, p.z]))) as [Bone, number][]).map(([bone, k]) => [bone, k * (1 - loose)] as const)];
-  };
-  b.of('tela');
-  const reach = (a: number) => ringR * (0.2 + 1.35 * Math.max(0, 1 - Math.abs(a) / 1.3));
-  b.add(grid(40, 10, (u, v) => {
-    const a = (u - 0.5) * TAU;
-    return drape(a, lerp(-0.14 * ringR, reach(a), v), 0.035 * ringR * (1 + Math.sin(a * 7 + v * 3)) * (1 - v) + 0.06 * ringR * Math.sin(Math.min(1, v * 3) * Math.PI));
-  }, (u, v) => { const a = (u - 0.5) * TAU; return blend(v > 0.86 && Math.abs(a) < 1.25 ? hem : kerchief, '#1c2230', 0.12 * (0.5 + 0.5 * Math.sin(a * 7 + v * 3)) * (1 - v)); }, { loop: true, flip: true }), '#ffffff', cling);
-  const knot = drape(Math.PI, 0.02 * ringR, 0.08 * ringR);
-  b.ball(ringR * 0.2, kerchief, 'neck', { at: knot, scale: [1.25, 0.95, 0.9] }, 10);
-  for (const s of [-1, 1]) b.add(lock([knot, [knot[0] + s * ringR * 0.36, knot[1] + ringR * 0.16, knot[2] - ringR * 0.16], [knot[0] + s * ringR * 0.62, knot[1] - ringR * 0.04, knot[2] - ringR * 0.22]], () => [0, 1, -0.4], ringR * 0.36, ringR * 0.06, 0.4), kerchief, 'neck', { top: hem });
   return b.build();
 }
 

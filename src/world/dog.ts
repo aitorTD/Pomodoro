@@ -49,13 +49,17 @@ function gait(u: number, duty: number, stride: number, lift: number, hind: boole
   return step;
 }
 
+const coats = new Map<string, THREE.BufferGeometry>();
+
 export class Dog {
   readonly root = new THREE.Group();
   private readonly figure = new THREE.Group();
   private build: Build = measure(BREEDS.ratonera);
   private rig: Rig<Bone> | null = null;
   private mesh: THREE.SkinnedMesh | null = null;
+  private scarf: THREE.SkinnedMesh | null = null;
   private key = '';
+  private cloth = -1;
   private phase = 0;
   private time = Math.random() * 9;
   private pose: Pose = 'stand';
@@ -82,27 +86,52 @@ export class Dog {
   }
 
   wear(look: Look): void {
-    const key = [look.dog, look.coat, look.hatColor].join();
-    if (key === this.key) return;
-    this.key = key;
-    this.dispose();
-    this.present = look.dog !== 'no';
-    if (look.dog === 'no') return;
-    this.build = measure(BREEDS[look.dog]);
+    const key = [look.dog, look.coat].join();
+    if (key !== this.key) {
+      this.dispose();
+      this.key = key;
+      this.present = look.dog !== 'no';
+      if (look.dog === 'no') return;
+      this.build = measure(BREEDS[look.dog]);
+      this.rig = skeleton(this.build.plan, this.figure);
+      let coat = coats.get(key);
+      if (!coat) {
+        // Modelar un perro cuesta: se guardan los últimos para no repetirlo en cada escena.
+        if (coats.size > 3) coats.delete(coats.keys().next().value!);
+        coats.set(key, (coat = dogGeometry(look, this.build)));
+      }
+      this.mesh = this.dress(coat);
+      this.ears.y = 0;
+      this.update(0, 0);
+    }
+    if (!this.mesh || this.cloth === look.hatColor) return;
+    this.cloth = look.hatColor;
+    if (this.scarf) this.strip(this.scarf);
+    this.scarf = this.dress(dogGeometry(look, this.build, true));
+  }
+
+  private dress(geo: THREE.BufferGeometry): THREE.SkinnedMesh {
     const { plan } = this.build;
-    this.rig = skeleton(plan, this.figure);
-    this.mesh = skinned(dogGeometry(look, this.build), this.rig, plan.map(([name]) => name), plan.map(([, , at]) => at));
-    this.figure.add(this.mesh);
-    this.ears.y = 0;
-    this.update(0, 0);
+    const mesh = skinned(geo, this.rig!, plan.map(([name]) => name), plan.map(([, , at]) => at));
+    this.figure.add(mesh);
+    return mesh;
+  }
+
+  private strip(mesh: THREE.SkinnedMesh): void {
+    // Libera la copia de la tarjeta gráfica; si otra escena usa la misma piel, se vuelve a subir sola.
+    mesh.geometry.dispose();
+    mesh.skeleton.dispose();
+    mesh.removeFromParent();
   }
 
   dispose(): void {
-    this.mesh?.geometry.dispose();
-    this.mesh?.skeleton.dispose();
+    if (this.mesh) this.strip(this.mesh);
+    if (this.scarf) this.strip(this.scarf);
     this.figure.clear();
-    this.mesh = null;
+    this.mesh = this.scarf = null;
     this.rig = null;
+    this.key = '';
+    this.cloth = -1;
   }
 
   /** Altura de la cruz, para que otros sepan dónde está su cabeza. */
