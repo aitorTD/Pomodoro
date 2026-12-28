@@ -288,7 +288,7 @@ export function groundMaterial(biome: Biome) {
       .replace(
         '#include <common>',
         `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge, uPath; uniform float uStrata, uSea, uSnow, uTime; uniform sampler2D uBrush;\n${PRINT_PARS}
-        varying vec4 vInfo; varying float vUp, vSun, vFar; float gEdge = 0.0;`,
+        varying vec4 vInfo; varying float vUp, vSun, vFar; float gEdge = 0.0, gSoft = 0.0;`,
       )
       .replace(
         '#include <color_fragment>',

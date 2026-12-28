@@ -71,6 +71,8 @@ export class Dog {
   private readonly ears = { y: 0, v: 0, swing: 0, yaw: 0 };
   /** Hacia dónde le tira la mirada, en radianes desde su frente, y cuánto. */
   readonly gaze = { yaw: 0, pitch: 0, pull: 0 };
+  /** De 0 a 1, cuánto le están rascando la cabeza. */
+  joy = 0;
   /** Si hoy hay perro. */
   present = true;
 
@@ -106,6 +108,13 @@ export class Dog {
   /** Altura de la cruz, para que otros sepan dónde está su cabeza. */
   get tall(): number {
     return this.build.breed.high * this.root.scale.x;
+  }
+
+  /** Dónde tiene la cabeza, en el mundo. */
+  crown(out: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.rig) return null;
+    this.rig.head.getWorldPosition(out).y += 0.05 * this.build.breed.head;
+    return out;
   }
 
   /** Coloca de golpe una postura, sin transición. */
@@ -244,8 +253,9 @@ export class Dog {
     s.set([0.02 - yawn * 0.42, glance * 0.55 * (1 - Math.abs(tilt)), tilt * 0.4], HEAD);
     const pant = 0.5 + 0.5 * Math.sin(t * 12.5);
     const hot = bump(at, 0.6, 3.8, 0.5) + bump(at, 10.8, 13.2, 0.4) + bump(at, 16, 19, 0.5);
-    s.set([hot * (0.2 + 0.12 * pant) + yawn * 0.75, hot * 0.9 + yawn * 0.4, yawn, Math.abs(tilt) * 0.6 - yawn * 0.5], FACE);
-    s.set([-0.3, 0.36 * (0.4 + 0.6 * Math.abs(tilt) + hot * 0.3), 7.5], TAIL);
+    const { joy } = this;
+    s.set([Math.max(joy * 0.16, hot * (0.2 + 0.12 * pant)) + yawn * 0.75, hot * 0.9 + yawn * 0.4, Math.max(yawn, joy * 0.72), Math.abs(tilt) * 0.6 - yawn * 0.5 - joy * 0.9], FACE);
+    s.set([-0.3, 0.36 * (0.4 + 0.6 * Math.abs(tilt) + hot * 0.3 + joy * 0.9), 7.5 + joy * 7], TAIL);
     const hipZ = z - long * 0.6 + (-long + long * 0.6) * Math.cos(pitch);
     LEGS.forEach((leg, i) => {
       const { at: [x], lower, foot } = limbs[leg];

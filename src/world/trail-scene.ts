@@ -7,9 +7,10 @@ import type { Place } from '../../shared/timeline.ts';
 import { Birds, drift, FarLand, Mood, Sky } from './backdrop.ts';
 import { BIOMES } from './biomes.ts';
 import type { Scatter } from './biomes.ts';
+import { Companion } from './companion.ts';
 import { Dog } from './dog.ts';
 import { Beam, Fabric, Fire, smoke, spout, trough } from './effects.ts';
-import { Hiker } from './hiker.ts';
+import { HAUL, Hiker, seatBack } from './hiker.ts';
 import type { Pose } from './hiker.ts';
 import { signboard } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
@@ -26,6 +27,8 @@ const SHADOW_REACH = 25;
 const BEND = 0.0009;
 /** El sol queda de lado y algo por delante, para que la luz dibuje el relieve. */
 const SUN_SIDE = 1.25;
+/** Lo que tarda en sentarse o levantarse antes de seguir. */
+const RISE = 1.2;
 /** Cada cuántos metros se recoloca el origen para no perder precisión. */
 const REBASE = 360;
 
@@ -99,8 +102,8 @@ export class TrailScene {
   /** Posición absoluta del senderista y de la perra. */
   private readonly feet = new THREE.Vector3();
   private readonly trace = new THREE.Vector3();
-  private readonly dogAt = new THREE.Vector3();
-  private dogYaw = Math.PI;
+  private readonly pal: Companion;
+  private readonly crown = new THREE.Vector3();
   private yaw = Math.PI;
   private fresh = true;
   private portrait = false;
@@ -116,6 +119,7 @@ export class TrailScene {
     this.route = route;
     this.hiker = new Hiker(look);
     this.dog = new Dog(look);
+    this.pal = new Companion(this.dog);
     const biome = BIOMES[route.id];
     this.trail = new Trail(route, biome);
     this.fog = new THREE.Fog('#ffffff', 22, 150);
@@ -402,7 +406,12 @@ export class TrailScene {
     if (resting || arrived !== null) {
       const { mark } = halt;
       const view = this.halts[place.segment.index]!;
-      const spot = arrived !== null ? { x: 2.3, z: 0.7, yaw: -Math.PI / 2 + mark.view.yaw } : mark.seat;
+      // Se llega hasta delante del asiento; de sentarse ya se encarga la cadera.
+      const { seat } = mark;
+      const gap = seatBack(seat.dangle);
+      const spot = arrived !== null
+        ? { x: 2.3, z: 0.7, yaw: -Math.PI / 2 + mark.view.yaw }
+        : { x: seat.x + Math.sin(seat.yaw) * gap, z: seat.z + Math.cos(seat.yaw) * gap, yaw: seat.yaw };
       const via = arrived === null ? mark.via : undefined;
       const legs = via ? [[0, 0], [via.x, via.z], [spot.x, spot.z]] : [[0, 0], [spot.x, spot.z]];
       const lengthOf = (i: number) => Math.hypot(legs[i + 1]![0]! - legs[i]![0]!, legs[i + 1]![1]! - legs[i]![1]!);
@@ -410,7 +419,10 @@ export class TrailScene {
       const going = arrived ?? place.into / 1000;
       const back = arrived !== null ? Infinity : place.left / 1000;
       const walkOut = total / WALK_SPEED;
-      const leaving = back < walkOut + 0.6;
+      // Antes de salir hay que levantarse y ponerse la mochila.
+      const packing = RISE + HAUL + 0.15;
+      const leaving = back < walkOut + packing;
+      const since = going - walkOut;
       let reach = clamp((leaving ? back : going) / walkOut, 0, 1) * total;
       const seated = reach >= total;
       let i = 0;
@@ -421,9 +433,12 @@ export class TrailScene {
       local(view, x, z, this.feet);
       const along = Math.atan2(legs[i + 1]![0]! - legs[i]![0]!, legs[i + 1]![1]! - legs[i]![1]!) + view.turn;
       face = seated ? spot.yaw + view.turn : leaving ? along + Math.PI : along;
-      pose = !seated ? 'walk' : arrived !== null ? 'cheer' : leaving ? 'stand' : 'sit';
+      // Primero la mochila al suelo y después a sentarse.
+      pose = !seated ? 'walk' : arrived !== null ? 'cheer' : leaving || since < HAUL + 0.35 ? 'stand' : 'sit';
+      this.feet.y = this.floor(this.feet.x, this.feet.z, view);
       hiker.seatHeight = mark.seat.height;
-      hiker.carry(!seated || arrived !== null, {
+      hiker.dangle = !!mark.seat.dangle;
+      hiker.carry(!seated || arrived !== null || (leaving && back < walkOut + HAUL + 0.1), {
         parent: this.scene,
         position: local(view, mark.pack.x, mark.pack.z, position).sub(this.origin).setY(view.at.y - this.origin.y + (mark.pack.y ?? 0)),
         yaw: mark.pack.yaw + view.turn,
@@ -443,13 +458,18 @@ export class TrailScene {
     }
     this.rebase();
     this.refreshChunks(s, this.fresh ? SLOTS : 1);
-    this.yaw = dampAngle(this.yaw, face, 6, dt);
+    const spun = this.yaw;
+    this.yaw = dampAngle(this.yaw, face, pose === 'walk' ? 6 : 4, dt);
+    // Girarse también son pasos.
+    const turned = Math.abs(angleDelta(spun, this.yaw));
+    const pivoting = pose === 'stand' && Math.abs(angleDelta(this.yaw, face)) > 0.22 && !paused;
     hiker.root.position.copy(this.feet).sub(this.origin);
     hiker.root.rotation.y = this.yaw;
-    hiker.update(dt, pose, this.fresh ? 0 : Math.min(jump, dt * 2.4), grade);
+    hiker.friend = this.dog.present && !this.fresh && this.feet.distanceTo(this.pal.at) < 4.5 ? this.dog.crown(this.crown) : null;
+    hiker.update(dt, pivoting ? 'walk' : pose, this.fresh ? 0 : Math.min(Math.max(pose === 'walk' ? jump : 0, turned * 0.22), dt * 2.4), grade);
 
     // 2. La perra va a su aire, pero cerca.
-    this.updateDog(dt, s, time, pose, resting || arrived !== null ? this.halts[place.segment.index]! : null, arrived !== null);
+    this.walkDog(dt, s, pose, resting || arrived !== null ? this.halts[place.segment.index]! : null, arrived !== null);
 
     // 3. Paradas a la vista.
     this.nearest = trail.nearest(s);
@@ -484,43 +504,38 @@ export class TrailScene {
     this.fresh = false;
   }
 
-  private updateDog(dt: number, s: number, time: number, pose: Pose, view: HaltView | null, happy: boolean): void {
-    const { trail, dog } = this;
+  /** Altura del suelo, contando con las tablas del embarcadero. */
+  private floor(x: number, z: number, view: HaltView | null = null): number {
+    const { trail } = this;
+    const y = trail.height(-z, x - trail.cx(-z));
+    const deck = view?.halt.mark.deck;
+    if (!view || !deck) return y;
+    const k = view.turn === 0 ? 1 : -1;
+    const [lx, lz] = [(x - view.at.x) * k, (z - view.at.z) * k];
+    if (Math.abs(lz) > deck.z || lx > deck.x[1] + 0.3) return y;
+    return Math.max(y, view.at.y + deck.y * smooth(deck.x[0] - 0.25, deck.x[0] + 0.1, lx));
+  }
+
+  private walkDog(dt: number, s: number, pose: Pose, view: HaltView | null, arrived: boolean): void {
+    const { dog, pal, hiker } = this;
     dog.root.visible = dog.present;
     if (!dog.present) return;
-    const target = position;
-    let rest: number | null = null;
-    if (view && pose !== 'walk') {
-      const spot = view.halt.mark.dog;
-      local(view, happy ? 2.5 : spot.x, happy ? -1 : spot.z, target);
-      target.y = view.at.y + (happy ? 0 : (spot.y ?? 0));
-      rest = (happy ? -Math.PI / 2 : spot.yaw) + view.turn;
-    } else if (view) {
-      target.copy(this.feet);
-      target.x += Math.sin(this.yaw + 1.2) * 1.1;
-      target.z += Math.cos(this.yaw + 1.2) * 1.1;
-    } else if (pose === 'stand') {
-      trail.point(s + 0.9, trail.biome.camSide * 0.75, target);
-      rest = trail.heading(s) + trail.biome.camSide * 2.2;
-    } else {
-      trail.point(s + 2.5 + Math.sin(time * 0.17) * 1.2, 0.9 * Math.sin(time * 0.07 + 1), target);
+    const nook = (x: number, z: number, yaw: number) => ({ at: local(view!, x, z, new THREE.Vector3()), yaw: yaw + view!.turn });
+    let camp = null;
+    if (view) {
+      const { seat, dog: bed, pack } = view.halt.mark;
+      camp = {
+        seat: nook(seat.x, seat.z, seat.yaw), pack: nook(pack.x, pack.z, 0).at, bed: nook(bed.x, bed.z, bed.yaw), party: nook(2.5, -1, -Math.PI / 2),
+        beg: (seat.dangle ? [-0.48, -0.12] : [-0.5, 0.56]) as [number, number],
+      };
     }
-    if (this.fresh || this.dogAt.distanceTo(target) > 14) this.dogAt.copy(target);
-    const dx = target.x - this.dogAt.x;
-    const dz = target.z - this.dogAt.z;
-    const away = Math.hypot(dx, dz);
-    const step = Math.min(away, clamp(away * 2.4, 0, 4.6) * dt);
-    if (away > 0.02) {
-      this.dogAt.x += (dx / away) * step;
-      this.dogAt.z += (dz / away) * step;
-    }
-    this.dogAt.y = damp(this.dogAt.y, target.y, 12, dt);
-    const speed = dt > 0 ? step / dt : 0;
-    const aim = speed > 0.25 ? Math.atan2(dx, dz) : (rest ?? this.dogYaw);
-    this.dogYaw = this.fresh ? (rest ?? this.yaw) : dampAngle(this.dogYaw, aim, 7, dt);
-    dog.root.position.copy(this.dogAt).sub(this.origin);
-    dog.root.rotation.y = this.dogYaw;
-    dog.update(dt, step, happy ? 'happy' : rest !== null ? 'sit' : 'stand');
+    pal.update(dt, {
+      trail: this.trail, s, pose, feet: this.feet, yaw: this.yaw, camp, seated: this.seated, arrived,
+      snack: hiker.snacking, fresh: this.fresh, floor: (x, z) => this.floor(x, z, view),
+    });
+    dog.joy = hiker.petting;
+    dog.root.position.copy(pal.at).sub(this.origin);
+    dog.root.rotation.y = pal.yaw;
   }
 
   private light(progress: number): void {

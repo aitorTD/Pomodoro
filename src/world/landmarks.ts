@@ -19,6 +19,8 @@ export interface Seat {
   /** Hacia dónde mira: 0 es +z, π/2 es +x. */
   yaw: number;
   height: number;
+  /** Con los pies colgando sobre el agua. */
+  dangle?: boolean;
 }
 
 /** Tela tendida que ondea: cuelga de su borde de arriba. */
@@ -37,6 +39,8 @@ export interface Landmark {
   via?: { x: number; z: number };
   dog: { x: number; z: number; yaw: number; y?: number };
   pack: { x: number; z: number; yaw: number; y?: number };
+  /** Suelo de tablas por encima de la hierba. */
+  deck?: { x: [number, number]; z: number; y: number };
   fire?: Vec3;
   smoke?: Vec3;
   /** Agua en calma: centro, radio y altura. */
@@ -510,8 +514,9 @@ const makers: Record<StopKind, () => Landmark> = {
     sprout(s, [[4.4, -1.2, 0.22, 'daisy'], [5.2, 1.2, 0.2], [4.9, 3.6, 0.24, 'daisy'], [5.1, -2.6, 0.24, 'thistle'], [4.2, -3.2, 0.2], [5.4, 4.4, 0.26, 'thistle']]);
     return {
       body: s.build({ cells: 72 }),
-      seat: { x: 8.2, z: 0, yaw: FACE_AWAY, height: 0.2 },
-      dog: { x: 7.5, z: 0.4, yaw: FACE_AWAY, y: 0.19 },
+      seat: { x: 8.2, z: 0.14, yaw: FACE_AWAY, height: 0, dangle: true },
+      deck: { x: [4.3, 8.5], z: 0.76, y: 0.19 },
+      dog: { x: 7.3, z: 0.3, yaw: FACE_AWAY - 0.3 },
       pack: { x: 6.9, z: -0.4, yaw: 1.2, y: 0.19 },
       pool: { x: 20, z: 0, r: 17, y: -0.35 },
       basin: { x: 20, r: 15.5 },
