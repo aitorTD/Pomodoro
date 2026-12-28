@@ -1,179 +1,52 @@
-/** El perro: conoce el camino mejor que nadie. Tres razas, un mismo esqueleto. */
+/** El perro: conoce el camino mejor que nadie. Aquí se mueve; su cuerpo está en `dog-body`. */
 import * as THREE from 'three';
-import { CLOTHS, COATS, DEFAULT_LOOK } from '../../shared/look.ts';
+import { DEFAULT_LOOK } from '../../shared/look.ts';
 import type { Look } from '../../shared/look.ts';
-import { Body, skeleton, skinned, solve } from './body.ts';
-import type { Grip, Rig } from './body.ts';
-import type { Vec3 } from './geo.ts';
+import { skeleton, skinned, solve } from './body.ts';
+import type { Rig } from './body.ts';
+import { BREEDS, dogGeometry, LEGS, measure } from './dog-body.ts';
+import type { Bone, Build } from './dog-body.ts';
 import { clamp, damp, lerp, smooth, TAU, track } from './math.ts';
 
-const INKY = '#1d2f38';
+/** Lo que está haciendo. Al andar o correr decide solo el paso según la velocidad. */
+export type Mood = 'stand' | 'sit' | 'lie' | 'sniff' | 'scratch' | 'shake' | 'happy';
+type Pose = Mood | 'go';
+const POSES: readonly Pose[] = ['go', 'stand', 'sit', 'lie', 'sniff', 'scratch', 'shake', 'happy'];
 
-type Leg = 'FL' | 'FR' | 'HL' | 'HR';
-const LEGS: readonly Leg[] = ['FL', 'FR', 'HL', 'HR'];
-type Bone = 'body' | 'chest' | 'neck' | 'head' | 'earL' | 'earR' | 'tail1' | 'tail2' | 'tail3' | `${'up' | 'low' | 'paw'}${Leg}`;
+/* Casillas de una postura. */
+const BODY = 0;   // altura y avance respecto a la postura de pie, y giros x y z
+const CHEST = 5;  // giros x y z
+const NECK = 8;   // giro x en el mundo y giro y
+const HEAD = 10;  // giro x en el mundo, giro y y ladeo
+const FACE = 13;  // boca, lengua, párpados y orejas
+const TAIL = 17;  // altura, amplitud y prisa
+const FEET = 20;  // por pata: x, y, z, inclinación de la caña y de los dedos
+const SIZE = 40;
+type Stance = Float32Array;
 
-interface Breed {
-  /** Altura de la cruz, medio largo entre patas y grosor del pecho y la barriga. */
-  high: number; long: number; chest: number; belly: number; wide: number;
-  /** Pata: grosor. Cabeza: tamaño, y largo del hocico. */
-  leg: number; head: number; muzzle: number;
-  /** Cuánto se levanta el cuello. */
-  neck: Vec3;
-  ear: 'media' | 'larga' | 'caida';
-  tail: number;
-  stride: number;
-}
+/** Entra y sale con suavidad entre dos momentos. */
+const bump = (t: number, from: number, to: number, ease = 0.3) => smooth(from, from + ease, t) * smooth(to, to - ease, t);
 
-const BREEDS: Record<Exclude<Look['dog'], 'no'>, Breed> = {
-  ratonera: { high: 0.315, long: 0.165, chest: 0.122, belly: 0.096, wide: 0.068, leg: 0.03, head: 1.1, muzzle: 0.86, neck: [0, 0.105, 0.085], ear: 'media', tail: 0.17, stride: 0.56 },
-  salchicha: { high: 0.21, long: 0.265, chest: 0.106, belly: 0.09, wide: 0.066, leg: 0.028, head: 0.92, muzzle: 1.32, neck: [0, 0.12, 0.09], ear: 'larga', tail: 0.23, stride: 0.42 },
-  mastin: { high: 0.6, long: 0.3, chest: 0.205, belly: 0.17, wide: 0.115, leg: 0.05, head: 1.55, muzzle: 1.05, neck: [0, 0.15, 0.17], ear: 'caida', tail: 0.4, stride: 1.12 },
-};
-
-interface Build { breed: Breed; plan: (readonly [Bone, Bone | null, Vec3])[]; joints: Record<Leg, Vec3>; upper: number; lower: number; paw: number }
-
-function measure(breed: Breed): Build {
-  const { high, long, chest, wide } = breed;
-  const root = high - 0.01;
-  // La articulación queda dentro del cuerpo; la pata se ve de ahí para abajo.
-  const hipY = high - chest * 0.25;
-  const paw = Math.max(0.045, high * 0.17);
-  const reachable = hipY - paw;
-  const upper = reachable * 0.54;
-  const lower = reachable * 0.56;
-  const joints = { FL: [wide, hipY, long], FR: [-wide, hipY, long], HL: [wide * 0.95, hipY, -long], HR: [-wide * 0.95, hipY, -long] } as Record<Leg, Vec3>;
-  const chestAt: Vec3 = [0, root, long * 0.35];
-  const neckAt: Vec3 = [0, high + chest * 0.42, long + chest * 0.4];
-  const headAt: Vec3 = [neckAt[0], neckAt[1] + breed.neck[1], neckAt[2] + breed.neck[2]];
-  const h = breed.head;
-  const tail: Vec3 = [0, high + chest * 0.52, -long - chest * 0.72];
-  const t = breed.tail / 3;
-  const plan: Build['plan'] = [
-    ['body', null, [0, root, -long * 0.6]], ['chest', 'body', chestAt], ['neck', 'chest', neckAt], ['head', 'neck', headAt],
-    ['earL', 'head', [headAt[0] + 0.062 * h, headAt[1] + 0.068 * h, headAt[2] - 0.012 * h]], ['earR', 'head', [headAt[0] - 0.062 * h, headAt[1] + 0.068 * h, headAt[2] - 0.012 * h]],
-    ['tail1', 'body', tail], ['tail2', 'tail1', [0, tail[1] + t, tail[2]]], ['tail3', 'tail2', [0, tail[1] + t * 2, tail[2]]],
-  ];
-  for (const leg of LEGS) {
-    const [x, y, z] = joints[leg];
-    plan.push([`up${leg}`, leg[0] === 'F' ? 'chest' : 'body', [x, y, z]], [`low${leg}`, `up${leg}`, [x, y - upper, z]], [`paw${leg}`, `low${leg}`, [x, y - upper - lower, z]]);
+const step = { z: 0, y: 0, pitch: 0, toe: 0 };
+/** Una pata en el momento `u` de su ciclo: apoya durante `duty` y después vuela hacia delante. */
+function gait(u: number, duty: number, stride: number, lift: number, hind: boolean): typeof step {
+  const back = (stride * duty) / 2;
+  const [land, leave] = hind ? [-0.34, 0.72] : [-0.12, 0.6];
+  if (u < duty) {
+    const t = u / duty;
+    step.z = back * (1 - 2 * t);
+    step.y = 0;
+    step.pitch = t < 0.55 ? lerp(land, 0.02, smooth(0, 0.55, t)) : lerp(0.02, leave, ((t - 0.55) / 0.45) ** 1.6);
+    // Los dedos se quedan en el suelo mientras el talón se levanta.
+    step.toe = Math.max(0, step.pitch) * 0.25;
+    return step;
   }
-  return { breed, plan, joints, upper, lower, paw };
-}
-
-function dogGeometry(look: Look, { breed, plan, joints, upper, lower, paw }: Build): THREE.BufferGeometry {
-  const b = new Body<Bone>(plan.map(([name]) => name));
-  const at = Object.fromEntries(plan.map(([name, , p]) => [name, p])) as Record<Bone, Vec3>;
-  const { high, long, chest, belly, head: h } = breed;
-  const [base, spots] = COATS[look.coat]!;
-  // Los tricolores llevan el fuego en patas, morro y cejas; los demás, manchas sobre el pelaje.
-  const points = look.coat === 1 || look.coat === 2 || look.coat === 4;
-  const back = base;
-  const accent = spots;
-  const soft = (c: string, k: number) => `#${new THREE.Color(c).lerp(new THREE.Color(k < 0 ? '#1c2230' : '#fff6e6'), Math.abs(k)).getHexString()}`;
-  const cy = high + chest * 0.02;
-  const along = (z: number): Grip<Bone> => { const t = smooth(-long * 0.35, long * 0.55, z); return [['body', 1 - t], ['chest', t]]; };
-
-  // Tronco: pecho hondo, cintura recogida.
-  b.loft([
-    { at: -long - chest * 0.86, r: 0.004, off: [0, cy + chest * 0.12], paint: back, grip: 'body' },
-    { at: -long - chest * 0.74, r: [belly * 0.55, belly * 0.6], off: [0, cy + chest * 0.12], grip: 'body' },
-    { at: -long - chest * 0.3, r: [belly * 0.96, belly * 1.02], off: [0, cy + chest * 0.08], grip: 'body' },
-    { at: -long * 0.45, r: [belly * 0.92, belly * 0.94], off: [0, cy + chest * 0.12], grip: along(-long * 0.45) },
-    { at: long * 0.2, r: [chest * 0.86, chest * 0.96], off: [0, cy + chest * 0.03], grip: along(long * 0.2) },
-    { at: long * 0.75, r: [chest * 0.9, chest * 1.05], off: [0, cy - chest * 0.01], grip: 'chest' },
-    { at: long + chest * 0.42, r: [chest * 0.7, chest * 0.82], off: [0, cy + chest * 0.06], grip: 'chest' },
-    { at: long + chest * 0.78, r: [chest * 0.32, chest * 0.4], off: [0, cy + chest * 0.1], grip: 'chest' },
-    { at: long + chest * 0.86, r: 0.004, off: [0, cy + chest * 0.1], grip: 'chest' },
-  ], { axis: 'z', sides: 22, detail: 2 });
-  if (!points) {
-    b.ball(chest * 0.86, accent, along(-long * 0.2), { at: [chest * 0.18, cy + chest * 0.24, -long * 0.2], scale: [0.94, 0.86, 1.3] }, 16);
-    b.ball(belly * 0.6, accent, 'body', { at: [-belly * 0.22, cy + chest * 0.44, -long - chest * 0.12], scale: [1.1, 0.9, 1.1] }, 14);
-  } else {
-    b.ball(chest * 0.62, accent, 'chest', { at: [0, cy - chest * 0.02, long + chest * 0.44], scale: [0.92, 1.02, 0.66] }, 14);
-  }
-
-  // Cuello: de la cruz a la nuca.
-  const n = at.neck;
-  const c = at.head;
-  const slope = Math.atan2(c[2] - n[2], c[1] - n[1]);
-  const neck = new THREE.CylinderGeometry(0.062 * h, chest * 0.66, Math.hypot(c[1] - n[1], c[2] - n[2]) + chest * 0.62, 18, 5, true);
-  const axis = new THREE.Vector3(0, Math.cos(slope), Math.sin(slope));
-  b.add(neck, back, (p) => {
-    const t = clamp(((p.y - n[1]) * axis.y + (p.z - n[2]) * axis.z) / Math.hypot(c[1] - n[1], c[2] - n[2]), 0, 1);
-    return t < 0.3 ? [['chest', 1 - t / 0.3], ['neck', t / 0.3]] : [['neck', 1 - (t - 0.3) / 0.7], ['head', (t - 0.3) / 0.7]];
-  }, { at: [0, (n[1] + c[1]) / 2 - axis.y * chest * 0.22, (n[2] + c[2]) / 2 - axis.z * chest * 0.22], rot: [slope, 0, 0] });
-  // Pañuelo, a juego con la ropa de quien lo pasea.
-  const kerchief = CLOTHS[look.hatColor]!;
-  const along2 = 0.36;
-  const k: Vec3 = [0, n[1] + (c[1] - n[1]) * along2, n[2] + (c[2] - n[2]) * along2];
-  const round = lerp(chest * 0.58, 0.066 * h, 0.55);
-  b.ring(round, round * 0.2, kerchief, 'neck', { at: k, rot: [Math.PI / 2 + slope, 0, 0], scale: [1, 1, 1.4] });
-  b.add(new THREE.ConeGeometry(round * 0.86, round * 1.5, 3), kerchief, 'neck', { at: [0, k[1] - round * 0.86, k[2] + round * 0.94], rot: [Math.PI - 0.32, 0, 0], scale: [1, 1, 0.24] });
-
-  // Cabeza, modelada en el origen y llevada a su sitio.
-  const put = (x: number, y: number, z: number): Vec3 => [c[0] + x * h, c[1] + y * h, c[2] + z * h];
-  const m = breed.muzzle;
-  const face = points ? accent : base;
-  b.ball(0.088 * h, base, 'head', { at: put(0, 0.03, 0.012), scale: [0.96, 0.94, 1.02] }, 20);
-  b.loft([
-    { at: 0.03, r: [0.06, 0.056], off: [0, 0.008], paint: face, grip: 'head' }, { at: 0.075, r: [0.05, 0.045], off: [0, 0.004] }, { at: 0.075 + 0.05 * m, r: [0.038, 0.035], off: [0, -0.002] }, { at: 0.075 + 0.082 * m, r: [0.03, 0.028], off: [0, -0.001] }, { at: 0.075 + 0.094 * m, r: 0.004, off: [0, 0] },
-  ].map((r) => ({ ...r, at: c[2] + r.at * h, r: Array.isArray(r.r) ? [r.r[0]! * h, r.r[1]! * h] as const : (r.r as number) * h, off: [0, c[1] + r.off[1]! * h] as const, grip: 'head' as const })), { axis: 'z', sides: 18, detail: 2 });
-  const tip = 0.075 + 0.088 * m;
-  b.ball(0.0165 * h, INKY, 'head', { at: put(0, 0.018, tip), scale: [1.2, 0.86, 0.9] }, 12);
-  b.cord([put(0, 0.004, tip + 0.002), put(0, -0.014, tip - 0.004)], 0.003 * h, INKY, 'head');
-  for (const s of [-1, 1]) b.cord([put(0, -0.014, tip - 0.004), put(s * 0.016, -0.021, tip - 0.016), put(s * 0.031, -0.012, tip - 0.044)], 0.003 * h, INKY, 'head');
-  b.ball(0.014 * h, '#c9685c', 'head', { at: put(0.004, -0.031, tip - 0.018), scale: [0.95, 1.1, 0.5], rot: [0.2, 0, 0.1] }, 10);
-  if (breed.ear === 'caida') for (const s of [-1, 1]) b.ball(0.03 * h, face, 'head', { at: put(s * 0.026, -0.016, tip - 0.044), scale: [0.72, 1, 1] }, 12);
-  for (const s of [-1, 1]) {
-    if (!points) b.ball(0.06 * h, accent, 'head', { at: put(s * 0.042, 0.05, 0.036), scale: [0.84, 1, 0.94] }, 18);
-    if (points) b.ball(0.0115 * h, accent, 'head', { at: put(s * 0.03, 0.09, 0.075), scale: [1.1, 0.8, 0.6] }, 8);
-    b.ball(0.0128 * h, INKY, 'head', { at: put(s * 0.04, 0.056, 0.09), scale: [0.9, 1.15, 0.6], rot: [0, s * 0.42, 0] }, 12);
-    b.ball(0.0036 * h, '#ffffff', 'head', { at: put(s * 0.04 + 0.004, 0.062, 0.098) }, 6);
-    const bone = s > 0 ? 'earL' : 'earR';
-    const e = at[bone];
-    const tint = points ? soft(back, -0.18) : accent;
-    if (breed.ear === 'media') {
-      // Media oreja levantada y la punta caída.
-      b.add(new THREE.ConeGeometry(0.04 * h, 0.088 * h, 14), tint, bone, { at: [e[0] + s * 0.012 * h, e[1] + 0.026 * h, e[2] - 0.004 * h], scale: [1, 1, 0.42], rot: [0.1, s * 0.55, s * -0.36] });
-      b.add(new THREE.ConeGeometry(0.03 * h, 0.062 * h, 14), soft(tint, -0.16), bone, { at: [e[0] + s * 0.026 * h, e[1] + 0.036 * h, e[2] + 0.017 * h], scale: [0.95, 1, 0.36], rot: [2.62, s * -0.35, s * 0.16] });
-    } else {
-      const drop = breed.ear === 'larga' ? 0.132 : 0.098;
-      b.loft([
-        { at: 0.008, r: [0.008, 0.014], off: [0, 0] }, { at: -0.002, r: [0.012, 0.026], off: [s * 0.012, 0] }, { at: -drop * 0.4, r: [0.01, 0.036], off: [s * 0.027, 0.004] }, { at: -drop * 0.8, r: [0.009, 0.034], off: [s * 0.03, 0.01] }, { at: -drop, r: [0.004, 0.012], off: [s * 0.029, 0.012] },
-      ].map((r) => ({ at: e[1] + r.at * h, r: [r.r[0]! * h, r.r[1]! * h] as const, off: [e[0] + r.off[0]! * h, e[2] + r.off[1]! * h] as const, paint: tint, grip: bone as Bone })), { sides: 12, detail: 2 });
-    }
-  }
-
-  // Cola en tres tramos.
-  const t0 = at.tail1;
-  const len = breed.tail;
-  b.loft([0, 0.25, 0.5, 0.75, 1].map((f) => ({
-    at: t0[1] - 0.01 + f * len, r: lerp(breed.leg * 0.95, breed.leg * (breed.ear === 'caida' ? 0.62 : 0.34), f), off: [0, t0[2]] as const,
-    paint: f >= 0.75 && !points ? base : f >= 0.75 ? accent : points ? back : accent,
-    grip: (f < 0.35 ? [['tail1', 1 - f], ['tail2', f]] : f < 0.7 ? [['tail2', 0.8], ['tail3', 0.2]] : 'tail3') as Grip<Bone>,
-  })).concat([{ at: t0[1] + len + 0.008, r: 0.003, off: [0, t0[2]] as const, paint: points ? accent : base, grip: 'tail3' }]), { sides: 10, detail: 2 });
-
-  // Patas.
-  const w = breed.leg;
-  const sock = points ? accent : soft(base, 0.2);
-  for (const leg of LEGS) {
-    const [x, y, z] = joints[leg];
-    const hind = leg[0] === 'H';
-    const knee = y - upper;
-    const heel = knee - lower;
-    const grip = (h2: number): Grip<Bone> => { const t = smooth(knee - w * 1.2, knee + w * 1.2, h2); return [[`low${leg}`, 1 - t], [`up${leg}`, t]]; };
-    b.loft([
-      { at: y + w * 1.7, r: 0.004, paint: back, grip: grip(y) }, { at: y + w * 1.4, r: [w * 1.1, w * 1.6], grip: grip(y) },
-      { at: y, r: hind ? [w * 1.5, w * 2.5] : [w * 1.35, w * 1.8], grip: grip(y) }, { at: y - upper * 0.5, r: hind ? [w * 1.3, w * 2] : [w * 1.2, w * 1.4], grip: grip(y - upper * 0.5) },
-      { at: knee, r: [w * 0.98, w * 1.08], paint: sock, grip: grip(knee) }, { at: knee - lower * 0.55, r: w * 0.78, grip: grip(knee - lower * 0.55) }, { at: heel, r: w * 0.76, grip: `low${leg}` }, { at: heel - w * 0.4, r: w * 0.5, grip: `low${leg}` },
-    ], { at: [x, 0, z], sides: 14, detail: 2 });
-    b.loft([
-      { at: heel + w * 0.5, r: w * 0.6, paint: sock, grip: `paw${leg}` }, { at: heel, r: w * 0.78 }, { at: heel - paw * 0.55, r: [w * 0.86, w * 0.92], off: [0, w * 0.1] },
-      { at: heel - paw * 0.85, r: [w * 1.12, w * 1.5], off: [0, w * 0.55] }, { at: heel - paw + 0.002, r: [w * 1.08, w * 1.42], off: [0, w * 0.55] }, { at: heel - paw, r: 0.004, off: [0, w * 0.5] },
-    ], { at: [x, 0, z], sides: 14, detail: 1 });
-  }
-  return b.build();
+  const t = (u - duty) / (1 - duty);
+  step.z = track([[-0.1, -back - stride * 0.02], [0, -back], [0.5, back * 0.1], [0.86, back * 1.12], [1, back]], t);
+  step.y = lift * Math.sin(Math.min(1, t * 1.04) * Math.PI) ** 0.85;
+  step.pitch = track(hind ? [[0, leave], [0.32, 1.05], [0.72, 0.1], [1, land]] : [[0, leave], [0.35, 1.7], [0.74, 0.42], [1, land]], t);
+  step.toe = track([[0, leave * 0.25], [0.3, 1.15], [0.8, 0.15], [1, -0.1]], t);
+  return step;
 }
 
 export class Dog {
@@ -184,10 +57,20 @@ export class Dog {
   private mesh: THREE.SkinnedMesh | null = null;
   private key = '';
   private phase = 0;
-  private time = 3;
-  private moving = 0;
-  private sitting = 0;
-  private hop = 0;
+  private time = Math.random() * 9;
+  private pose: Pose = 'stand';
+  /** Segundos que lleva en la postura actual. */
+  private held = 0;
+  private speed = 0;
+  private wag = 0;
+  private hurry = 6;
+  private blink = 2;
+  private readonly weights = Object.fromEntries(POSES.map((p) => [p, p === 'stand' ? 1 : 0])) as Record<Pose, number>;
+  private readonly stance: Stance = new Float32Array(SIZE);
+  private readonly part: Stance = new Float32Array(SIZE);
+  private readonly ears = { y: 0, v: 0, swing: 0, yaw: 0 };
+  /** Hacia dónde le tira la mirada, en radianes desde su frente, y cuánto. */
+  readonly gaze = { yaw: 0, pitch: 0, pull: 0 };
   /** Si hoy hay perro. */
   present = true;
 
@@ -208,7 +91,8 @@ export class Dog {
     this.rig = skeleton(plan, this.figure);
     this.mesh = skinned(dogGeometry(look, this.build), this.rig, plan.map(([name]) => name), plan.map(([, , at]) => at));
     this.figure.add(this.mesh);
-    this.update(0, 0, false);
+    this.ears.y = 0;
+    this.update(0, 0);
   }
 
   dispose(): void {
@@ -219,87 +103,389 @@ export class Dog {
     this.rig = null;
   }
 
-  update(dt: number, moved: number, sit: boolean, happy = false): void {
-    const { rig, build } = this;
-    if (!rig) return;
-    const { breed, joints, upper, lower, paw } = build;
-    const { high, long } = breed;
-    this.time += dt;
-    const speed = dt > 0 ? moved / dt : 0;
-    const size = this.root.scale.x || 1;
-    this.phase = (this.phase + moved / size / breed.stride) % 1;
-    this.moving = damp(this.moving, Math.min(1, speed / 0.5), 9, dt);
-    this.sitting = damp(this.sitting, sit && speed < 0.15 ? 1 : 0, 5, dt);
-    this.hop = damp(this.hop, happy && speed < 0.3 ? 1 : 0, 6, dt);
-    const m = this.moving;
-    const s = this.sitting * (1 - m);
-    const t = this.time;
-    const p = this.phase;
-    const jump = Math.abs(Math.sin(t * 5.4)) * high * 0.42 * this.hop * (1 - s);
+  /** Altura de la cruz, para que otros sepan dónde está su cabeza. */
+  get tall(): number {
+    return this.build.breed.high * this.root.scale.x;
+  }
 
-    // Cuerpo: rebota dos veces por ciclo; sentado, la grupa baja y el pecho se levanta.
-    const bounce = Math.cos((p - 0.12) * 2 * TAU) * high * 0.03 * m;
-    const drop = s * (high * 0.52);
-    const pitch = -s * Math.atan2(drop * 0.94, long * 2) - Math.sin(t * 5.4) * 0.1 * this.hop * (1 - s);
-    rig.body.position.set(0, high - 0.01 - bounce - drop + jump, -long * 0.6 + s * long * 0.55);
-    rig.body.rotation.set(pitch, Math.sin(p * TAU) * 0.05 * m, Math.cos(p * TAU) * 0.035 * m, 'YXZ');
-    rig.chest.rotation.set(-s * 0.12, -Math.sin(p * TAU) * 0.08 * m, -Math.cos(p * TAU) * 0.03 * m, 'YXZ');
-    const look = Math.sin(t * 0.6) * smooth(0, 0.5, Math.sin(t * 0.23 + 0.6)) * (1 - m * 0.7);
-    const pant = Math.sin(t * 11) * 0.012 * (1 - s * 0.4);
-    rig.neck.rotation.set(-pitch * 0.45 + 0.12 * m + Math.cos((p - 0.2) * 2 * TAU) * 0.045 * m, look * 0.4, 0, 'YXZ');
+  /** Coloca de golpe una postura, sin transición. */
+  snap(mood: Mood): void {
+    for (const key of POSES) this.weights[key] = key === mood ? 1 : 0;
+    if (mood !== this.pose) this.held = 0;
+    this.pose = mood;
+  }
+
+  /** `moved` son los metros recorridos desde el fotograma anterior. */
+  update(dt: number, moved: number, mood: Mood = 'stand'): void {
+    if (!this.rig) return;
+    const { breed } = this.build;
+    this.time += dt;
+    const size = this.root.scale.x || 1;
+    this.speed = damp(this.speed, dt > 0 ? moved / dt / size : 0, 10, dt);
+    // Lo que importa no es la velocidad, sino lo que supone para sus patas.
+    const effort = this.speed / Math.sqrt(9.8 * breed.high);
+    const pose: Pose = this.speed > 0.12 ? 'go' : mood;
+    if (pose !== this.pose) {
+      this.pose = pose;
+      this.held = 0;
+    } else this.held += dt;
+    this.trot = damp(this.trot, smooth(0.42, 0.72, effort), 5, dt);
+    this.run = damp(this.run, smooth(1.35, 1.85, effort), 5, dt);
+    this.stride = breed.stride * lerp(lerp(0.75 + effort * 0.6, 1.22, this.trot), 2.3, this.run);
+    this.phase = (this.phase + moved / size / this.stride) % 1;
+
+    const w = this.weights;
+    for (const key of POSES) {
+      // Sentarse o echarse lleva su tiempo; arrancar, menos.
+      const rate = pose === 'go' ? 9 : key === 'lie' || pose === 'lie' ? 3 : 5.5;
+      w[key] = damp(w[key], key === pose ? 1 : 0, rate, dt);
+    }
+    const { stance, part } = this;
+    stance.fill(0);
+    let sum = 0;
+    for (const key of POSES) {
+      const k = w[key];
+      if (k < 0.002) continue;
+      part.fill(0);
+      this[key](part);
+      for (let i = 0; i < SIZE; i++) stance[i]! += part[i]! * k;
+      sum += k;
+    }
+    for (let i = 0; i < SIZE; i++) stance[i]! /= sum;
+    this.apply(stance, dt);
+  }
+  private trot = 0;
+  private run = 0;
+  private stride = 0.6;
+
+  /* ---------------------------------------------------------------- */
+  /* Posturas                                                          */
+  /* ---------------------------------------------------------------- */
+
+  /** De pie, con las cuatro patas en su sitio. */
+  private plant(s: Stance): void {
+    const { breed, limbs } = this.build;
+    LEGS.forEach((leg, i) => {
+      const { at } = limbs[leg];
+      const hind = leg[0] === 'H';
+      s.set([at[0], 0, at[2] + (hind ? -breed.high * 0.17 : 0), hind ? -0.04 : -0.06, 0], FEET + i * 5);
+    });
+  }
+
+  private go(s: Stance): void {
+    const { breed, limbs } = this.build;
+    const { trot, run, phase: p, stride } = this;
+    const { high } = breed;
+    const duty = lerp(lerp(0.64, 0.5, trot), 0.34, run);
+    const wave = (cycles: number, at: number) => Math.cos((p - at) * cycles * TAU);
+    const legs = { HL: 0, FL: lerp(lerp(0.25, 0.5, trot), 0.5, run), HR: lerp(0.5, 0.13, run), FR: lerp(lerp(0.75, 1, trot), 0.64, run) };
+    LEGS.forEach((leg, i) => {
+      const { at } = limbs[leg];
+      const hind = leg[0] === 'H';
+      const f = gait((p - legs[leg] + 2) % 1, duty, stride, high * lerp(lerp(0.13, 0.2, trot), 0.28, run) * (hind ? 0.85 : 1), hind);
+      s.set([at[0] * lerp(0.94, 0.72, Math.max(trot * 0.5, run)), f.y, at[2] + (hind ? -high * 0.13 : high * 0.03) + f.z, f.pitch, f.toe], FEET + i * 5);
+    });
+    const bob = high * (0.012 * (1 - trot) * wave(2, 0.1) + 0.034 * trot * (1 - run) * wave(2, 0.36) + 0.085 * run * wave(1, 0.86));
+    s.set([-high * lerp(0.025, 0.07, run) + bob, 0, -0.02 + run * 0.13 * wave(1, 0.62), 0.045 * wave(1, 0.1) * (1 - run), 0.05 * wave(1, 0.2) * (1 - trot * 0.6) * (1 - run)], BODY);
+    s.set([run * 0.22 * wave(1, 0.12), -0.09 * wave(1, 0.1) * (1 - run), -0.05 * wave(1, 0.2) * (1 - run)], CHEST);
+    const glance = this.glance() * (1 - trot * 0.6);
+    s.set([lerp(0.16, 0.42, run) + 0.05 * wave(2, 0.3) * (1 - run), glance * 0.4], NECK);
+    s.set([lerp(0.02, 0.1, run) + 0.03 * wave(2, 0.36), glance * 0.5, 0], HEAD);
+    const pant = 0.5 + 0.5 * Math.sin(this.time * 14);
+    s.set([(0.12 + 0.2 * trot + 0.12 * pant * trot) * (0.7 + run * 0.6), 0.3 * trot + 0.5 * run, 0, -run * 0.8], FACE);
+    s.set([0.1 + trot * 0.12 - run * 0.5, 0.42 * (1 - run * 0.7), 8 + trot * 4], TAIL);
+  }
+
+  private stand(s: Stance): void {
+    const t = this.time;
+    const { high } = this.build.breed;
+    const breath = Math.sin(t * 2.3);
+    const glance = this.glance();
+    const alert = smooth(0.2, 0.7, Math.sin(t * 0.33));
+    this.plant(s);
+    s.set([breath * high * 0.004, Math.sin(t * 0.5) * high * 0.02, 0, 0, Math.sin(t * 0.5) * 0.015], BODY);
+    s.set([breath * 0.008, 0, 0], CHEST);
+    s.set([0.05 - alert * 0.16, glance * 0.45], NECK);
+    s.set([0.02 - alert * 0.05, glance * 0.6, glance * 0.12], HEAD);
+    const pant = 0.5 + 0.5 * Math.sin(t * 12);
+    const hot = smooth(0.1, 0.5, Math.sin(t * 0.21 + 2));
+    s.set([hot * (0.16 + 0.1 * pant), hot * 0.8, 0, alert * 0.35], FACE);
+    s.set([alert * 0.25, 0.32 + alert * 0.12, 7], TAIL);
+  }
+
+  /** Dónde queda el tronco con la grupa en el suelo y las manos rectas. */
+  private squat(): { y: number; z: number; pitch: number } {
+    const { breed, limbs } = this.build;
+    const { long, high, leg } = breed;
+    const front = limbs.FL.at[1] * 0.985;
+    const hip = Math.max(leg * 2.5, breed.belly * 0.78);
+    const rise = Math.min(front - hip, long * 1.62);
+    const pitch = -Math.asin(clamp((rise - (limbs.FL.at[1] - limbs.HL.at[1])) / (2 * long), 0, 0.86));
+    // El tronco gira alrededor del hombro, que no se mueve del sitio.
+    const [dy, dz] = [high - 0.01 - limbs.FL.at[1], -long * 0.6 - long];
+    const [cos, sin] = [Math.cos(pitch), Math.sin(pitch)];
+    return { y: front + dy * cos - dz * sin - (high - 0.01), z: long - high * 0.02 + dy * sin + dz * cos + long * 0.6, pitch };
+  }
+
+  private sit(s: Stance): void {
+    const t = this.time;
+    const { breed, limbs } = this.build;
+    const { high, leg: w, wide, long } = breed;
+    const { y, z, pitch } = this.squat();
+    const breath = Math.sin(t * 2.1);
+    const glance = this.glance();
     // La cabeza ladeada, que siempre funciona.
-    const tilt = s * smooth(0.55, 0.75, Math.sin(t * 0.41));
-    rig.head.rotation.set(-pitch * 0.62 + pant - 0.06 * m, look * 0.6, tilt * 0.34, 'YXZ');
-    const flap = Math.cos((p - 0.3) * 2 * TAU) * 0.22 * m + Math.sin(t * 10.8) * 0.25 * this.hop;
-    rig.earL.rotation.set(0, 0, 0.06 + flap);
-    rig.earR.rotation.set(0, 0, -0.06 - flap);
-    const wag = Math.sin(t * lerp(7 + m * 5, 21, this.hop)) * (0.22 + 0.2 * m + 0.35 * this.hop);
-    const curl = breed.ear === 'caida' ? -1.7 : -0.75;
-    rig.tail1.rotation.set(curl - pitch * 0.8 - s * 0.35, 0, wag * 0.5);
-    rig.tail2.rotation.set(0.38, 0, wag * 0.6);
-    rig.tail3.rotation.set(0.42, 0, wag * 0.7);
+    const at = this.held % 19;
+    const tilt = bump(at, 4, 7.4, 0.35) - bump(at, 8.2, 10.6, 0.35);
+    const yawn = bump(at, 13.4, 15.6, 0.6);
+    s.set([y + breath * high * 0.003, z, pitch, 0, 0], BODY);
+    s.set([-0.06 + breath * 0.01, 0, 0], CHEST);
+    s.set([-0.06 - yawn * 0.2, glance * 0.4], NECK);
+    s.set([0.02 - yawn * 0.42, glance * 0.55 * (1 - Math.abs(tilt)), tilt * 0.4], HEAD);
+    const pant = 0.5 + 0.5 * Math.sin(t * 12.5);
+    const hot = bump(at, 0.6, 3.8, 0.5) + bump(at, 10.8, 13.2, 0.4) + bump(at, 16, 19, 0.5);
+    s.set([hot * (0.2 + 0.12 * pant) + yawn * 0.75, hot * 0.9 + yawn * 0.4, yawn, Math.abs(tilt) * 0.6 - yawn * 0.5], FACE);
+    s.set([-0.3, 0.36 * (0.4 + 0.6 * Math.abs(tilt) + hot * 0.3), 7.5], TAIL);
+    const hipZ = z - long * 0.6 + (-long + long * 0.6) * Math.cos(pitch);
+    LEGS.forEach((leg, i) => {
+      const { at: [x], lower, foot } = limbs[leg];
+      if (leg[0] === 'F') s.set([x * 0.9, 0, long - high * 0.01, -0.06, 0], FEET + i * 5);
+      // Los pies se abren a los lados, con la caña entera apoyada.
+      else s.set([Math.sign(x) * (wide + w * 1.15), w * 0.25, hipZ + Math.min(foot * 0.95 + lower * 0.32, long * 1.25), -1.32, -0.06], FEET + i * 5);
+    });
+  }
+
+  private lie(s: Stance): void {
+    const t = this.time;
+    const { breed, limbs } = this.build;
+    const { high, chest, long, wide, leg: w } = breed;
+    // Primero se echa como una esfinge; al rato, apoya la cabeza y se duerme.
+    const nap = smooth(6, 9, this.held);
+    const stir = bump(this.held % 23, 17, 21, 0.8) * nap;
+    const deep = nap * (1 - stir);
+    const breath = Math.sin(t * lerp(2.1, 1.35, nap));
+    s.set([-(high - chest * 0.08 - chest * 1.06) + breath * high * 0.006, 0, -0.015, 0, 0.02 + nap * 0.03], BODY);
+    s.set([0.02 + breath * 0.008, 0, nap * 0.04], CHEST);
+    const glance = this.glance() * (1 - deep);
+    s.set([0.1 + deep * 1.12, glance * 0.5 + deep * 0.16], NECK);
+    s.set([0.04 + deep * 0.1, glance * 0.6 + deep * 0.12, deep * 0.1], HEAD);
+    s.set([0, 0, deep, stir * 0.5 - deep * 0.2], FACE);
+    s.set([-0.65, 0.2 * (1 - deep) + 0.12 * stir, 5], TAIL);
+    LEGS.forEach((leg, i) => {
+      const { at: [x], lower, foot, upper } = limbs[leg];
+      if (leg[0] === 'F') s.set([x * 1.02 + Math.sign(x) * w * 0.2, w * 0.1, long + lower * 0.86 + foot * 0.8 - upper * 0.2, -1.36, -0.04], FEET + i * 5);
+      else s.set([Math.sign(x) * (wide + w * 1.4), w * 0.25, -long + foot * 0.95 + lower * 0.3, -1.32, -0.06], FEET + i * 5);
+    });
+  }
+
+  private sniff(s: Stance): void {
+    const t = this.time;
+    const { high, long } = this.build.breed;
+    // Rastrea de lado a lado, con resoplidos cortos.
+    const sweep = Math.sin(this.held * 1.7) * 0.42 + Math.sin(this.held * 0.63 + 1) * 0.2;
+    const puff = Math.max(0, Math.sin(t * 19)) * smooth(-0.2, 0.4, Math.sin(t * 1.9));
+    const lift = bump(this.held % 6.5, 4.6, 6.2, 0.5);
+    this.plant(s);
+    const low = 1 - lift;
+    const pitch = low * Math.min(0.24, (high * 0.09) / long);
+    s.set([-high * 0.1 * low, 0, pitch, 0, 0], BODY);
+    s.set([0.12 * low, sweep * 0.12, 0], CHEST);
+    s.set([1.62 * low + 0.02, sweep * 0.5], NECK);
+    s.set([(0.62 + puff * 0.035) * low, sweep * 0.5, sweep * 0.2], HEAD);
+    s.set([0, 0, 0, lift * 0.5 - low * 0.1], FACE);
+    s.set([0.3, 0.5, 10], TAIL);
+    for (let i = 0; i < 2; i++) s[FEET + i * 5 + 2]! += (i ? -1 : 1) * high * 0.06;
+  }
+
+  private scratch(s: Stance): void {
+    this.sit(s);
+    const { breed, limbs, plan } = this.build;
+    const { high, head: h, long, wide, leg: w } = breed;
+    // Con la pata de atrás, detrás de la oreja o hasta donde llegue, y cara de gusto.
+    const on = bump(this.held, 0.35, 3.3, 0.35);
+    const beat = Math.sin(this.time * 34) * on;
+    const place = (bone: Bone) => plan.find(([name]) => name === bone)![2];
+    const { pitch, z } = this.squat();
+    const [neck, head, shoulder, { upper, lower, foot }] = [place('neck'), place('head'), limbs.FR.at, limbs.HR];
+    const [dy, dz] = [neck[1] - shoulder[1], neck[2] - long];
+    const earAt = [shoulder[1] + dy * Math.cos(pitch) - dz * Math.sin(pitch) + (head[1] - neck[1]) * 0.7, long + dy * Math.sin(pitch) + dz * Math.cos(pitch) + (head[2] - neck[2]) * 0.4 - 0.05 * h] as const;
+    const hip = [Math.max(w * 2.5, breed.belly * 0.78), z - long * 0.6 - long * 0.4 * Math.cos(pitch)] as const;
+    const far = Math.hypot(earAt[0] - hip[0], earAt[1] - hip[1]);
+    const k = Math.min(1, ((upper + lower + foot * 0.7) * 0.86) / far);
+    const ear = [-(wide + w * 1.9), hip[0] + (earAt[0] - hip[0]) * k, hip[1] + (earAt[1] - hip[1]) * k] as const;
+    const f = FEET + LEGS.indexOf('HR') * 5;
+    s[f] = lerp(s[f]!, ear[0], on);
+    s[f + 1] = lerp(s[f + 1]!, ear[1] + beat * high * 0.055, on);
+    s[f + 2] = lerp(s[f + 2]!, ear[2] + beat * high * 0.03, on);
+    s[f + 3] = lerp(s[f + 3]!, -0.9 + beat * 0.12, on);
+    s[f + 4] = lerp(s[f + 4]!, -0.2, on);
+    s[BODY + 4]! += on * 0.16 + beat * 0.012;
+    s[CHEST + 2]! += on * 0.1;
+    s[NECK]! += on * 0.12;
+    s[NECK + 1] = on * 0.3;
+    s[HEAD + 1] = on * 0.25;
+    s[HEAD + 2] = on * -0.5 + beat * 0.05;
+    s[FACE] = on * 0.14;
+    s[FACE + 1] = on * 0.5;
+    s[FACE + 2] = on * 0.85;
+  }
+
+  private shake(s: Stance): void {
+    this.plant(s);
+    const t = this.held;
+    const { high } = this.build.breed;
+    // Empieza por la cabeza y acaba por la cola.
+    const roll = (from: number, to: number, size: number, lag: number) => Math.sin((t - lag) * 38) * bump(t, from, to, 0.22) * size;
+    s.set([-high * 0.06 * bump(t, 0, 1.5, 0.2), 0, 0, 0, roll(0.35, 1.35, 0.2, 0.08)], BODY);
+    s.set([0, 0, roll(0.2, 1.15, 0.16, 0.05)], CHEST);
+    s.set([0.42 * bump(t, 0, 1.2, 0.2), 0], NECK);
+    s.set([0.1, 0, roll(0.05, 0.95, 0.62, 0)], HEAD);
+    s.set([0.05, 0, bump(t, 0, 1.1, 0.12), roll(0.05, 1.05, 1.6, 0.05)], FACE);
+    s.set([0.1, 0.25 + bump(t, 0.7, 1.7, 0.2) * 0.7, 18], TAIL);
+    LEGS.forEach((_, i) => { s[FEET + i * 5]! *= 1.25; });
+  }
+
+  private happy(s: Stance): void {
+    const { breed, limbs } = this.build;
+    const { high, long } = breed;
+    const at = this.held % 6.4;
+    // Reverencia de juego, y luego a saltar.
+    const bow = bump(at, 0.05, 1.5, 0.3);
+    const hopping = smooth(1.35, 1.6, at) * smooth(6.4, 6.1, at);
+    const u = (Math.max(0, at - 1.5) / 0.44) % 1;
+    const air = Math.max(0, Math.sin(clamp((u - 0.22) / 0.78, 0, 1) * Math.PI)) * hopping;
+    const dip = Math.sin(clamp(u / 0.22, 0, 1) * Math.PI) * hopping;
+    const turnIt = Math.sin(at * 2.6) * hopping;
+    this.plant(s);
+    const drop = Math.min(limbs.FL.at[1] * 0.55, high * 0.42);
+    const lean = Math.asin(clamp(drop / (long * 2.4), 0, 0.6));
+    s.set([-bow * drop * 0.62 + air * high * 0.36 - dip * high * 0.09, -bow * long * 0.14, bow * lean - air * 0.24 + dip * 0.08, turnIt * 0.16, 0], BODY);
+    s.set([bow * 0.06 - air * 0.12, turnIt * 0.12, 0], CHEST);
+    s.set([-0.14 - air * 0.12 - bow * 0.1, turnIt * 0.3 + bow * Math.sin(at * 6) * 0.12], NECK);
+    s.set([-0.06, turnIt * 0.2, turnIt * 0.16 + bow * Math.sin(at * 6) * 0.2], HEAD);
+    const pant = 0.5 + 0.5 * Math.sin(this.time * 15);
+    s.set([0.24 + 0.14 * pant, 0.9, 0, 0.3 - air * 0.9], FACE);
+    s.set([0.4, 0.85, 21], TAIL);
+    LEGS.forEach((leg, i) => {
+      const f = FEET + i * 5;
+      const hind = leg[0] === 'H';
+      const { lower, foot } = limbs[leg];
+      s[f + 1] = air * high * (hind ? 0.46 : 0.66);
+      s[f + 3]! += air * (hind ? 0.7 : 1.1);
+      s[f + 4]! += air * 0.6;
+      if (hind) s[f + 2]! -= bow * high * 0.06 + air * high * 0.16;
+      else {
+        s[f + 2] = s[f + 2]! + bow * (lower * 0.72 + foot * 0.5) + air * high * 0.16;
+        s[f + 3] = lerp(s[f + 3]!, -1.3, bow);
+      }
+    });
+  }
+
+  /** Cada tanto mira a los lados. */
+  private glance(): number {
+    const t = this.time;
+    return Math.sin(t * 0.7) * smooth(0, 0.5, Math.sin(t * 0.27 + 0.6));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* De la postura a los huesos                                        */
+  /* ---------------------------------------------------------------- */
+
+  private apply(s: Stance, dt: number): void {
+    const rig = this.rig!;
+    const { breed, limbs, plan } = this.build;
+    const { high, long, leg: thick } = breed;
+    const { gaze, ears } = this;
+    rig.body.position.set(0, high - 0.01 + s[BODY]!, -long * 0.6 + s[BODY + 1]!);
+    rig.body.rotation.set(s[BODY + 2]!, s[BODY + 3]!, s[BODY + 4]!, 'YXZ');
+    rig.chest.rotation.set(s[CHEST]!, s[CHEST + 1]!, s[CHEST + 2]!, 'YXZ');
+    // El cuello y la cabeza se piden en el mundo: lo que se incline el tronco se descuenta.
+    const trunkPitch = s[BODY + 2]! + s[CHEST]!;
+    const pull = gaze.pull * (1 - s[FACE + 2]!);
+    const yaw = clamp(gaze.yaw, -1.5, 1.5) * pull;
+    const neckPitch = s[NECK]! - pull * gaze.pitch * 0.3;
+    rig.neck.rotation.set(neckPitch - trunkPitch, lerp(s[NECK + 1]!, 0, pull) + yaw * 0.45, 0, 'YXZ');
+    rig.head.rotation.set(s[HEAD]! - s[NECK]! - pull * gaze.pitch * 0.7, lerp(s[HEAD + 1]!, 0, pull) + yaw * 0.5, s[HEAD + 2]!, 'YXZ');
+
+    // Boca, lengua y párpados.
+    this.blink -= dt;
+    if (this.blink < 0) this.blink = 1.8 + Math.random() * 3.6;
+    const shut = Math.max(smooth(0.15, 0.08, this.blink) * smooth(0, 0.05, this.blink), s[FACE + 2]!);
+    rig.eyes.scale.y = Math.max(0.1, 1 - shut * 0.9);
+    rig.jaw.rotation.x = s[FACE]! * 0.75;
+    const out = smooth(0.1, 0.7, s[FACE + 1]!) * smooth(0.04, 0.16, s[FACE]!);
+    rig.tongue.rotation.x = 0.1 + out * 0.5;
+    rig.tongue.scale.set(1, 1, 0.55 + out * 0.6);
+
+    // Las orejas, el pañuelo y lo que cuelga van con retraso.
+    const h = Math.min(dt, 0.04);
+    const height = s[BODY]! + s[HEAD]! * 0.05;
+    if (h > 0) {
+      ears.v += ((height - ears.y) * 260 - ears.v * 13) * h;
+      ears.y += ears.v * h;
+      if (Math.abs(ears.y - height) > high * 0.4) ears.y = height;
+    }
+    ears.swing = damp(ears.swing, clamp((ears.yaw - rig.neck.rotation.y) * 1.4, -0.4, 0.4), 6, dt);
+    ears.yaw = damp(ears.yaw, rig.neck.rotation.y, 5, dt);
+    const lag = clamp((height - ears.y) / high, -0.12, 0.12);
+    const prick = s[FACE + 3]!;
+    const loose = breed.ear === 'media' ? 1 : 2.4;
+    const twitch = smooth(0.965, 1, Math.sin(this.time * 0.9)) * Math.sin(this.time * 26) * 0.12;
+    for (const [side, k] of [['L', 1], ['R', -1]] as const) {
+      rig[`ear${side}`].rotation.set(prick * (breed.ear === 'media' ? -0.12 : 0.1) + this.run * -0.5, 0, k * (-lag * loose * 1.4 + (breed.ear === 'media' ? -prick * 0.1 : prick * 0.18)) + (k > 0 ? twitch : 0) - s[HEAD + 2]! * 0.35, 'YXZ');
+      rig[`tip${side}`].rotation.set(-lag * loose * 2.2 - this.run * 0.6, 0, k * -lag * loose * 1.8 - s[HEAD + 2]! * 0.4);
+    }
+
+    // Con el pecho levantado, el pico del pañuelo se apoya en él; con la cabeza baja, cae a plomo.
+    const bend = neckPitch - trunkPitch;
+    rig.scarf.rotation.set(clamp(-bend * 0.72, -1.25, 0.4) - Math.abs(lag) * 1.6 - this.run * 0.25, 0, -s[CHEST + 2]! * 0.8 + ears.swing);
+
+    // La cola: cada tramo repite al anterior con un poco de retraso.
+    this.hurry = damp(this.hurry, s[TAIL + 2]!, 4, dt);
+    this.wag = (this.wag + this.hurry * dt) % (TAU * 20);
+    const amp = s[TAIL + 1]!;
+    const raise = breed.flag + s[TAIL]! * (breed.flag < -1.5 ? 1.6 : 1);
+    rig.tail1.rotation.set(raise - s[BODY + 2]!, 0, Math.sin(this.wag) * amp * 0.62);
+    rig.tail2.rotation.set(breed.flag < -1.5 ? 0.42 : 0.3, 0, Math.sin(this.wag - 0.7) * amp * 0.6);
+    rig.tail3.rotation.set(breed.flag < -1.5 ? 0.6 : 0.34, 0, Math.sin(this.wag - 1.4) * amp * 0.6);
+    // Sentado o echado, la cola barre el suelo en vez de atravesarlo.
+    const seated = clamp(-s[TAIL]! * 2.2, 0, 1);
+    if (seated > 0.01) {
+      rig.tail1.rotation.x = lerp(rig.tail1.rotation.x, -1.52 - s[BODY + 2]!, seated);
+      rig.tail2.rotation.x = lerp(rig.tail2.rotation.x, 0.06, seated);
+      rig.tail3.rotation.x = lerp(rig.tail3.rotation.x, 0.08, seated);
+      rig.tail1.rotation.y = 0;
+      for (const [bone, k] of [[rig.tail1, 0.5], [rig.tail2, 0.55], [rig.tail3, 0.5]] as const) bone.rotation.z = lerp(bone.rotation.z, bone.rotation.z + 0.22 * k, seated);
+    }
 
     rig.body.updateMatrix();
     rig.chest.updateMatrix();
     trunk.copy(rig.body.matrix);
     fore.copy(trunk).multiply(rig.chest.matrix);
-    for (const leg of LEGS) {
+    LEGS.forEach((leg, i) => {
       const hind = leg[0] === 'H';
-      const left = leg[1] === 'L';
-      const [x, y, z] = joints[leg];
+      const { at: [x, y, z], upper, lower, foot } = limbs[leg];
       const parent = hind ? trunk : fore;
-      const from = hind ? build.plan[0]![2] : build.plan[1]![2];
+      const from = plan[hind ? 0 : 1]![2];
       joint.set(x - from[0], y - from[1], z - from[2]).applyMatrix4(parent);
       turn.setFromRotationMatrix(parent);
-      // Trote: cada mano va a la vez que el pie del otro lado.
-      const u = (p + (hind === left ? 0.5 : 0) + (hind ? 0.03 : 0)) % 1;
-      const reach2 = breed.stride * 0.25;
-      let step: number;
-      let lift = 0;
-      let roll = 0;
-      if (u < 0.5) {
-        step = reach2 * (1 - 4 * u);
-        roll = smooth(0.36, 0.5, u) * 0.7;
-      } else {
-        const v = (u - 0.5) * 2;
-        step = track([[0, -reach2], [0.5, reach2 * 0.15], [0.85, reach2 * 1.08], [1, reach2]], v);
-        lift = Math.sin(v * Math.PI) * high * (hind ? 0.2 : 0.25);
-        roll = track([[0, 0.7], [0.35, 1.15], [0.8, 0.1], [1, -0.08]], v);
-      }
-      const stand = z + (hind ? -0.015 : 0.005) * (1 - s);
-      const seatZ = hind ? z + long * 1.02 + high * 0.12 : z + s * long * 0.3;
-      const height = paw * lerp(1, 0.98, m);
-      const pawPitch = roll * m;
-      target.set(x * lerp(1, 0.92, m) + s * (hind ? Math.sign(x) * breed.wide * 0.55 : 0), height * Math.cos(pawPitch) + lift * m + jump * (hind ? 0.55 : 1), lerp(stand + step * m, seatZ, s) - Math.sin(pawPitch) * height * 0.6);
-      // La rodilla de atrás sale hacia delante; el codo, hacia atrás.
-      if (hind) front.set(s * Math.sign(x) * 0.5, 0, 1);
-      else front.set(0, 0, -1);
+      const f = FEET + i * 5;
+      const pitch = s[f + 3]!;
+      const toe = s[f + 4]!;
+      // El talón queda por encima de los dedos, según cómo se incline la caña.
+      const shank = foot - thick * 0.85;
+      target.set(s[f]!, s[f + 1]! + thick * 0.85 + Math.cos(pitch) * shank, s[f + 2]! + Math.sin(pitch) * shank);
+      const splay = clamp((Math.abs(s[f]!) - Math.abs(x)) / (thick * 2), 0, 0.8) * Math.sign(x);
+      // La rodilla sale hacia delante; el codo, hacia atrás.
+      if (hind) front.set(splay * 0.9, 0.1, 1);
+      else front.set(splay * 0.3, 0, -1);
       solve(joint, target, upper, lower, front, hind ? 1 : -1, up, low);
       rig[`up${leg}`].quaternion.copy(turn).invert().multiply(up);
       rig[`low${leg}`].quaternion.copy(up).invert().multiply(low);
-      paws.setFromAxisAngle(X, pawPitch);
+      paws.setFromAxisAngle(X, pitch);
       rig[`paw${leg}`].quaternion.copy(low).invert().multiply(paws);
-    }
+      rig[`toe${leg}`].rotation.x = toe - pitch;
+    });
   }
 }
 

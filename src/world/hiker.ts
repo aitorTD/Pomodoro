@@ -87,6 +87,7 @@ export class Hiker {
   private readonly figure = new THREE.Group();
   private readonly rig: Rig<Joint>;
   private readonly worn = new THREE.Group();
+  private readonly belt = new THREE.Group();
   private readonly sticks: [THREE.Group, THREE.Group];
   private readonly mug: THREE.Mesh;
   private readonly tomato: THREE.Mesh;
@@ -115,10 +116,13 @@ export class Hiker {
     this.root.add(this.figure);
     this.rig = skeleton(HIKER_RIG, this.figure);
     this.rig.chest.add(this.pack, this.worn);
+    this.rig.hips.add(this.belt);
+    this.rig.lids.scale.setScalar(0.88);
+    this.rig.mouth.scale.setScalar(0.88);
     this.sticks = [new THREE.Group(), new THREE.Group()];
     this.figure.add(...this.sticks);
-    this.mug = drawn(mugGeometry());
-    this.tomato = drawn(tomatoGeometry());
+    this.mug = drawn(mugGeometry(), 0.5);
+    this.tomato = drawn(tomatoGeometry(), 0.5);
     this.mug.position.set(-0.004, -0.062, 0.052);
     this.tomato.position.set(0.012, -0.075, 0.055);
     this.rig.handL.add(this.mug);
@@ -139,12 +143,13 @@ export class Hiker {
     this.figure.add(this.body);
     const put = (geo: THREE.BufferGeometry | null, parent: THREE.Object3D) => {
       if (!geo) return;
-      const mesh = drawn(geo);
+      const mesh = drawn(geo, 0.5);
       mesh.receiveShadow = false;
       parent.add(mesh);
     };
     put(made.pack, this.pack);
     put(made.straps, this.worn);
+    put(made.belt, this.belt);
     this.sticks.forEach((stick, i) => {
       const used = look.sticks === 'dos' || (look.sticks !== 'no' && i === 1);
       if (used) put(made.stick, stick);
@@ -166,9 +171,9 @@ export class Hiker {
   private strip(): void {
     this.body?.removeFromParent();
     this.body?.skeleton.dispose();
-    for (const group of [this.pack, this.worn, ...this.sticks]) group.clear();
+    for (const group of [this.pack, this.worn, this.belt, ...this.sticks]) group.clear();
     const old = this.geometry;
-    if (old) for (const geo of [old.body, old.pack, old.straps, old.stick]) geo?.dispose();
+    if (old) for (const geo of [old.body, old.pack, old.straps, old.belt, old.stick]) geo?.dispose();
     this.geometry = null;
   }
 
@@ -193,7 +198,7 @@ export class Hiker {
       this.pack.rotation.set(-0.12, ground.yaw, 0);
       this.pack.scale.setScalar(size);
     }
-    this.worn.visible = on;
+    this.worn.visible = this.belt.visible = on;
   }
 
   snap(pose: Pose): void {
@@ -452,6 +457,7 @@ export class Hiker {
       rig[`arm${S}`].quaternion.copy(chestTurn).invert().multiply(upper);
       rig[`fore${S}`].quaternion.copy(upper).invert().multiply(lower);
       const hand = rig[`hand${S}`];
+      for (const [name, open, shut] of [['fingers', 0.35, 1.25], ['tips', 0.4, 1.35]] as const) rig[`${name}${S}`].rotation.z = -side * lerp(open, shut, holding);
       hand.rotation.set(lerp(s[h + 4]!, -0.35, holding), side * s[h + 5]! * (1 - holding), side * s[h + 6]!, 'YXZ');
 
       // El bastón une el puño con el suelo.

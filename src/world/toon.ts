@@ -89,12 +89,13 @@ vec3 misted(vec3 c) {
 `;
 
 /** La frontera de la sombra se hace a pincel: borde irregular y una pizca de color. */
-export const EDGE_PARS = /* glsl */ `
+export const edgePars = (rough = 1) => /* glsl */ `
 uniform sampler2D gradientMap;
 uniform vec3 uWarm;
 vec3 getGradientIrradiance(vec3 normal, vec3 lightDirection) {
-  float d = dot(normal, lightDirection) * 0.5 + 0.5 + gEdge;
+  float d = dot(normal, lightDirection) * 0.5 + 0.5 + gEdge * ${rough.toFixed(2)} * (1.0 - gSoft * 0.75);
   float v = textureLod(gradientMap, vec2(d, 0.0), 0.0).r;
+  v = mix(v, smoothstep(0.18, 0.78, d) * 0.92, gSoft);
   return vec3(v) + uWarm * smoothstep(0.0, 0.3, v) * smoothstep(0.72, 0.3, v);
 }
 `;
@@ -163,7 +164,7 @@ function patch(material: THREE.Material, sway: number, { leafy = false, glow = f
     if (leafy) shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nif (spot.w > 0.5 || spot.x > 0.5) vColor.rgb = color.rgb;');
     if (!glow) {
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <gradientmap_pars_fragment>', EDGE_PARS)
+        .replace('#include <gradientmap_pars_fragment>', edgePars(rim ? 0.45 : 1))
         .replace('#include <color_fragment>', `#include <color_fragment>
           diffuseColor.rgb = brushed(diffuseColor.rgb, vHigh);
           diffuseColor.rgb *= mix(vec3(0.34, 0.38, 0.47), vec3(1.0), openness());`)
@@ -248,9 +249,9 @@ export function flat(color: string, side: THREE.Side = THREE.FrontSide, opacity 
 const isLeafy = (geo: THREE.BufferGeometry) => !!geo.attributes.puff;
 
 /** Malla con el sombreado del mundo. */
-export function drawn(geo: THREE.BufferGeometry): THREE.Mesh {
+export function drawn(geo: THREE.BufferGeometry, rim = 0): THREE.Mesh {
   const leafy = isLeafy(geo);
-  const mesh = new THREE.Mesh(geo, toon({ leafy }));
+  const mesh = new THREE.Mesh(geo, toon({ leafy, rim }));
   if (leafy) mesh.customDepthMaterial = leafShadow();
   mesh.castShadow = true;
   mesh.receiveShadow = true;

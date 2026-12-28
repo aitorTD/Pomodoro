@@ -520,7 +520,7 @@ export class TrailScene {
     this.dogYaw = this.fresh ? (rest ?? this.yaw) : dampAngle(this.dogYaw, aim, 7, dt);
     dog.root.position.copy(this.dogAt).sub(this.origin);
     dog.root.rotation.y = this.dogYaw;
-    dog.update(dt, step, rest !== null && !happy, happy);
+    dog.update(dt, step, happy ? 'happy' : rest !== null ? 'sit' : 'stand');
   }
 
   private light(progress: number): void {

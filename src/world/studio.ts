@@ -245,7 +245,7 @@ export class StudioScene {
     hiker.root.scale.set(1 - bounce * 0.6, 1 + bounce, 1 - bounce * 0.6);
     hiker.update(dt, this.pose, moved);
     dog.root.visible = dog.present;
-    dog.update(dt, moved, this.pose === 'sit' || (this.pose === 'stand' && this.focus === 'perro'), this.pose === 'cheer');
+    dog.update(dt, moved, this.pose === 'cheer' ? 'happy' : this.pose === 'sit' || (this.pose === 'stand' && this.focus === 'perro') ? 'sit' : 'stand');
     const seat = hiker.sitting;
     this.stump.visible = seat > 0.02;
     this.stump.scale.set(0.6 + seat * 0.4, Math.max(0.01, seat), 0.6 + seat * 0.4);

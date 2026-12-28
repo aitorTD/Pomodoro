@@ -565,7 +565,7 @@ export class IslandsScene {
       this.dog.root.rotation.y = Math.atan2(b.x - this.dog.root.position.x, b.z - this.dog.root.position.z);
     }
     this.dog.root.scale.setScalar(Math.max(0.001, 0.78 * grow));
-    this.dog.update(dt, cheering ? 0 : speed * dt, false, cheering);
+    this.dog.update(dt, cheering ? 0 : speed * dt, cheering ? 'happy' : 'stand');
   }
 }
 

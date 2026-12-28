@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { openings, packed } from './brush.ts';
 import type { Stuff } from './brush.ts';
 import type { Placement, Vec3 } from './geo.ts';
-import { lerp } from './math.ts';
+import { lerp, smooth } from './math.ts';
 import { toon } from './toon.ts';
 
 /** Cuánto manda cada hueso: `[['muslo', 0.5], ['pierna', 0.5]]`. */
@@ -64,6 +64,77 @@ const spline = (a: number, b: number, c: number, d: number, t: number) => {
   return 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
 };
 
+/**
+ * Superficie de una malla de `nu` por `nv` puntos. Con `loop`, el lado final
+ * casa con el inicial y comparten normal.
+ */
+export function grid(nu: number, nv: number, shape: (u: number, v: number) => Vec3, paint?: (u: number, v: number) => THREE.ColorRepresentation, { loop = false, flip = false } = {}): THREE.BufferGeometry {
+  const position: number[] = [];
+  const tint: number[] = [];
+  const index: number[] = [];
+  for (let j = 0; j <= nv; j++) {
+    for (let i = 0; i <= nu; i++) {
+      position.push(...shape(i / nu, j / nv));
+      if (paint) color.set(paint(i / nu, j / nv)).toArray(tint, tint.length);
+      if (i < nu && j < nv) {
+        const k = j * (nu + 1) + i;
+        if (flip) index.push(k, k + nu + 1, k + 1, k + 1, k + nu + 1, k + nu + 2);
+        else index.push(k, k + 1, k + nu + 1, k + 1, k + nu + 2, k + nu + 1);
+      }
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  if (paint) geo.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  if (loop) {
+    const n = geo.attributes.normal!;
+    for (let j = 0; j <= nv; j++) {
+      const [a, b] = [j * (nu + 1), j * (nu + 1) + nu];
+      point.set(n.getX(a) + n.getX(b), n.getY(a) + n.getY(b), n.getZ(a) + n.getZ(b)).normalize();
+      n.setXYZ(a, point.x, point.y, point.z);
+      n.setXYZ(b, point.x, point.y, point.z);
+    }
+  }
+  return geo;
+}
+
+/** Cinta con grosor que sigue una superficie: tirantes, cinturones, ribetes. */
+export function band(path: readonly { p: Vec3; n: Vec3 }[], width: number | ((t: number) => number), thick: number, steps = path.length * 4): THREE.BufferGeometry {
+  const line = new THREE.CatmullRomCurve3(path.map(({ p }) => new THREE.Vector3(...p)));
+  const face = new THREE.CatmullRomCurve3(path.map(({ n }) => new THREE.Vector3(...n)));
+  const [p, d, n, side] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  // Media vuelta por arriba, con los cantos matados.
+  const section = [[-1, -0.6], [-1, 0.35], [-0.82, 1], [0.82, 1], [1, 0.35], [1, -0.6]] as const;
+  return grid(steps, section.length - 1, (t, v) => {
+    const [x, y] = section[Math.round(v * (section.length - 1))]!;
+    line.getPoint(t, p);
+    line.getTangent(t, d);
+    face.getPoint(t, n);
+    n.addScaledVector(d, -n.dot(d)).normalize();
+    side.crossVectors(d, n);
+    const w = (typeof width === 'number' ? width : width(t)) / 2;
+    return [p.x + side.x * x * w + n.x * y * thick, p.y + side.y * x * w + n.y * y * thick, p.z + side.z * x * w + n.z * y * thick];
+  }, undefined, { flip: true });
+}
+
+/** Mechón: una cinta abombada que se afila hacia la punta. */
+export function lock(path: readonly Vec3[], out: (p: Vec3) => Vec3, width: number, thick: number, root = 0.5): THREE.BufferGeometry {
+  const line = new THREE.CatmullRomCurve3(path.map((p) => new THREE.Vector3(...p)));
+  const [p, d, n, side] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  return grid(7, 8, (u, v) => {
+    line.getPoint(v, p);
+    line.getTangent(v, d);
+    n.set(...out([p.x, p.y, p.z]));
+    n.addScaledVector(d, -n.dot(d)).normalize();
+    side.crossVectors(d, n);
+    const a = (u - 0.5) * Math.PI * 1.25;
+    const full = Math.max(0.04, lerp(root, 1, smooth(0, 0.35, v)) * (1 - v ** 2.4));
+    const [x, y] = [Math.sin(a) * width * full * 0.5, (Math.cos(a) - 0.25) * thick * (0.35 + 0.65 * full)];
+    return [p.x + side.x * x + n.x * y, p.y + side.y * x + n.y * y, p.z + side.z * x + n.z * y];
+  });
+}
 export class Body<B extends string> {
   private readonly bones: readonly B[];
   private readonly position: number[] = [];
@@ -99,7 +170,8 @@ export class Body<B extends string> {
     const open = openings({ position, normal: this.normal.slice(from * 3), index }, { cells, ground: false, depth, reach });
     for (let i = 0; i < open.length; i++) {
       const k = (from + i) * 4 + 3;
-      this.spot[k] = Math.floor(this.spot[k]! + 0.004) + (1 - open[i]!) * 0.98;
+      const kind = Math.floor(this.spot[k]! + 0.004);
+      this.spot[k] = kind + Math.max(this.spot[k]! - kind, (1 - open[i]!) * 0.98);
     }
     this.sealed = this.position.length / 3;
     this.sealedIndex = this.index.length;
@@ -259,6 +331,7 @@ export class Body<B extends string> {
     const before = this.stuff;
     if (stuff) this.stuff = stuff;
     const own = geo.attributes.color as THREE.BufferAttribute | undefined;
+    const made = geo.attributes.spot as THREE.BufferAttribute | undefined;
     const s: Vec3 = typeof scale === 'number' ? [scale, scale, scale] : scale;
     geo.applyMatrix4(matrix.compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...s)));
     geo.computeBoundingBox();
@@ -274,7 +347,8 @@ export class Body<B extends string> {
       across.fromBufferAttribute(n, i);
       if (own) color.fromBufferAttribute(own, i);
       else color.copy(low).lerp(high, top ? (point.y - min.y) / (max.y - min.y || 1) : 0);
-      this.push(point, across, color, fixed ?? this.grips((grip as (p: THREE.Vector3) => Grip<B>)(point)));
+      const k = this.push(point, across, color, fixed ?? this.grips((grip as (p: THREE.Vector3) => Grip<B>)(point)));
+      if (made) for (let j = 0; j < 4; j++) this.spot[k * 4 + j] = made.getComponent(i, j);
     }
     const mirrored = s[0] * s[1] * s[2] < 0;
     const total = geo.index ? geo.index.count : p.count;
@@ -301,13 +375,14 @@ export class Body<B extends string> {
   }
 
   /** Un cordón que pasa por varios puntos. */
-  cord(points: readonly Vec3[], radius: number, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), flat = 1, place: Placement = {}, sides = 8): this {
+  cord(points: readonly Vec3[], radius: number, paint: THREE.ColorRepresentation, grip: Grip<B> | ((p: THREE.Vector3) => Grip<B>), flat = 1, place: Placement = {}, sides = 8, fine = 4): this {
     const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(...p)));
-    const geo = new THREE.TubeGeometry(curve, points.length * 5, radius, sides);
+    const cuts = Math.round((points.length - 1) * fine);
+    const geo = new THREE.TubeGeometry(curve, cuts, radius, sides);
     if (flat !== 1) {
       // Una cinta: se aplasta hacia su propio centro en la dirección que mira al cuerpo.
       const p = geo.attributes.position!;
-      const rows = points.length * 5 + 1;
+      const rows = cuts + 1;
       for (let r = 0; r < rows; r++) {
         curve.getPointAt(r / (rows - 1), along);
         for (let k = 0; k <= sides; k++) {

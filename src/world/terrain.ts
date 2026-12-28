@@ -7,7 +7,7 @@ import { landmark } from './landmarks.ts';
 import type { Landmark } from './landmarks.ts';
 import { lerp, noise, smooth } from './math.ts';
 import { brush } from './brush.ts';
-import { BEND_PARS, EDGE_PARS, PRINT_PARS, ramp, world } from './toon.ts';
+import { BEND_PARS, edgePars, PRINT_PARS, ramp, world } from './toon.ts';
 
 export interface Halt {
   s: number;
@@ -284,7 +284,7 @@ export function groundMaterial(biome: Biome) {
         gl_Position = projectionMatrix * mvPosition;`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <gradientmap_pars_fragment>', EDGE_PARS)
+      .replace('#include <gradientmap_pars_fragment>', edgePars())
       .replace(
         '#include <common>',
         `#include <common>\nuniform vec3 uPatch, uRock, uRock2, uEdge, uPath; uniform float uStrata, uSea, uSnow, uTime; uniform sampler2D uBrush;\n${PRINT_PARS}

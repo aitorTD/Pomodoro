@@ -109,6 +109,8 @@ const MIX = {
   paja: [0.12, 0.85, 0.1, 0, 1.5],
   musgo: [0.34, 0, 0.42, 0, 1.7],
   estrato: [0.12, 0.16, 0.16, 0.1, 0.5],
+  cuadros: [0.1, 0.05, 0.05, 0, 2.6],
+  pelaje: [0.12, 0.17, 0.09, 0, 7],
 } as const satisfies Record<string, readonly [number, number, number, number, number]>;
 
 export type Stuff = keyof typeof MIX;
@@ -127,7 +129,7 @@ export const BRUSH_PARS = /* glsl */ `
 uniform sampler2D uBrush;
 uniform vec4 uCap;
 varying vec4 vSpot;
-float gEdge = 0.0;
+float gEdge = 0.0, gSoft = 0.0;
 const vec4 MIX[${NAMES.length}] = vec4[](${NAMES.map((k) => `vec4(${MIX[k].slice(0, 4).map(n).join(',')})`).join(',')});
 const float GRAIN[${NAMES.length}] = float[](${NAMES.map((k) => n(MIX[k][4])).join(',')});
 /** Pinta el material sobre el color liso. */
@@ -149,6 +151,19 @@ vec3 brushed(vec3 c, float up) {
     float fade = 1.0 - smoothstep(0.35, 0.9, fwidth(rows));
     mark += ((line - 0.5) * 0.3 - smoothstep(0.4, 0.5, v) * 0.16) * fade;
   }
+  if (kind == ${kinds.cuadros}) {
+    // Franela: franjas cruzadas y un hilo claro.
+    vec2 q = vec2(side.x > 0.5 ? vSpot.z : vSpot.x, vSpot.y) / 0.056;
+    vec2 f = abs(fract(q) - 0.5);
+    vec2 e = fwidth(q) * 0.7 + 0.01;
+    vec2 wide = smoothstep(vec2(0.2) + e, vec2(0.2) - e, f);
+    vec2 thin = smoothstep(vec2(0.035) + e, vec2(0.035) - e, abs(f - 0.36));
+    float fade = 1.0 - smoothstep(0.35, 0.8, max(e.x, e.y));
+    c = mix(c, c * mix(vec3(1.0), vec3(0.62, 0.62, 0.7), (wide.x + wide.y) * 0.62), fade);
+    c = mix(c, mix(c, vec3(1.0, 0.94, 0.82), 0.4), max(thin.x, thin.y) * fade);
+  }
+  // La piel y el pelo dejan pasar luz: su sombra es más suave y empieza más tarde.
+  gSoft = kind == ${kinds.piel} ? 1.0 : kind == ${kinds.pelo} || kind == ${kinds.pelaje} ? 0.45 : 0.0;
   // Una mancha ancha por encima, para que el trazo no se repita en lo grande.
   if (kind == ${kinds.piedra} || kind == ${kinds.cal} || kind == ${kinds.estrato}) mark += (texture2D(uBrush, p.xz * 0.19 + p.y * vec2(0.13, 0.21)).r - 0.5) * 0.3;
   if (kind == ${kinds.estrato}) {
